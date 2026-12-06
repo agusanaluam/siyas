@@ -47,4 +47,8 @@ return [
         'api_key' => env('BLOG_GENERATE_API_KEY'),
     ],
 
+    'instagram' => [
+        'base_url' => env('INSTAGRAM_GRAPH_BASE_URL', 'https://graph.facebook.com'),
+        'api_version' => env('INSTAGRAM_GRAPH_API_VERSION', 'v21.0'),
+    ],
 ];

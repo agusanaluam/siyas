@@ -40,6 +40,7 @@ Route::prefix('location')->group(function () {
 });
 
 // Public Routes
+Route::get('/instagram/posts', [\App\Http\Controllers\Api\InstagramController::class, 'posts']);
 Route::get('/settings/profile', [\App\Http\Controllers\Api\SettingController::class, 'profile']);
 Route::get('/settings/about', [\App\Http\Controllers\Api\SettingController::class, 'about']);
 Route::get('/donation-accounts', [\App\Http\Controllers\Api\DonationAccountController::class, 'index']);
@@ -74,6 +75,9 @@ Route::middleware([\App\Http\Middleware\VerifyApiKey::class, 'throttle:5,1'])->g
 });
 
 Route::middleware('auth:sanctum')->group(function () {
+    Route::get('/instagram/settings', [\App\Http\Controllers\Api\InstagramController::class, 'settings']);
+    Route::put('/instagram/settings', [\App\Http\Controllers\Api\InstagramController::class, 'update']);
+    Route::post('/instagram/sync', [\App\Http\Controllers\Api\InstagramController::class, 'sync']);
     Route::post('/groups', [\App\Http\Controllers\Api\GroupController::class, 'store']);
     Route::get('/groups/{id}', [\App\Http\Controllers\Api\GroupController::class, 'show']);
     Route::put('/groups/{id}', [\App\Http\Controllers\Api\GroupController::class, 'update']);
