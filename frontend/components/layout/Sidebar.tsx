@@ -146,6 +146,7 @@ export default function Sidebar() {
               { name: 'Profil Yayasan', href: '/settings/profile', icon: '' },
               { name: 'Layout', href: '/settings/layout', icon: '' },
               { name: 'About', href: '/settings/about', icon: '' },
+              { name: 'Instagram', href: '/settings/instagram', icon: '' },
             ],
         }]
       : []),
