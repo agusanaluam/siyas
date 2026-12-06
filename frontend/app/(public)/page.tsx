@@ -5,6 +5,7 @@ import HeroSection from '@/components/landing/HeroSection'
 import CampaignSection from '@/components/landing/CampaignSection'
 import AboutPreviewSection from '@/components/landing/AboutPreviewSection'
 import NewsSection from '@/components/landing/NewsSection'
+import InstagramFeedSection from '@/components/landing/InstagramFeedSection'
 import ContactSection from '@/components/landing/ContactSection'
 import LandingFooter from '@/components/landing/LandingFooter'
 import FloatingWhatsApp from '@/components/FloatingWhatsApp'
@@ -30,6 +31,8 @@ export default function Home() {
           <AboutPreviewSection />
           
           <NewsSection />
+
+          <InstagramFeedSection />
         </div>
         
         <ContactSection />
