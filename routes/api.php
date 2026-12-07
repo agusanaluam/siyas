@@ -89,6 +89,8 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     Route::prefix('campaigns')->group(function () {
+        Route::get('/{campaign}/lifecycle', [\App\Http\Controllers\Api\ProgramLifecycleController::class, 'show']);
+        Route::patch('/{campaign}/lifecycle', [\App\Http\Controllers\Api\ProgramLifecycleController::class, 'update']);
         Route::get('/{campaign}/assignments', [\App\Http\Controllers\Api\ProgramAssignmentController::class, 'index']);
         Route::post('/{campaign}/assignments', [\App\Http\Controllers\Api\ProgramAssignmentController::class, 'store']);
         Route::put('/{campaign}/assignments/{assignment}', [\App\Http\Controllers\Api\ProgramAssignmentController::class, 'update']);
