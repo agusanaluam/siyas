@@ -1,6 +1,6 @@
 # Phase 0 — Laravel Upgrade Audit
 
-Status: **Audit selesai; upgrade belum diterapkan**
+Status: **Selesai — Laravel 11 minor upgrade diterapkan; Laravel 12 ditunda**
 
 Branch: `phase-0/laravel-upgrade-audit`
 Baseline commit: `4995a91`
@@ -22,7 +22,7 @@ Baseline commit: `4995a91`
   - `yajra/laravel-datatables v11.0.0`
   - `phpunit/phpunit v11.1.3`
 - Test files currently present: `ExampleTest`, `InstagramFeedTest`, and base `TestCase`.
-- Host does not have PHP or Composer installed. Docker is available and was used for Composer checks.
+- Host runtime verified: PHP 8.3.6 CLI, Composer 2.7.1, with MySQL/PDO and application extensions installed.
 - No `.env` file is present in the checkout. `.env.example` exists and contains placeholders; no credentials were read or created.
 
 ## Checks executed
@@ -56,7 +56,7 @@ The first blockers found were:
 3. `laravel/tinker v2.9.0` only allows `illuminate/contracts` through v11.
 4. `yajra/laravel-datatables v11.0.0` and its Oracle package require `illuminate/view ^11`, so the current Yajra major cannot be used with Laravel 12.
 
-The dry-run was reverted after each attempt. `composer.json` and `composer.lock` remain unchanged.
+The dry-run confirmed the same major-version boundary: Yajra `v12.0.0` requires `illuminate/* ^12`, while the existing Yajra `v11.0.0` requires `illuminate/* ^11`. Therefore Yajra was kept at v11 for Laravel 11. Laravel 12 remains a coordinated future phase, not a safe one-line update.
 
 ## Assessment
 
@@ -72,20 +72,21 @@ The current Dockerfile already targets PHP 8.2 and installs the GD extension req
 
 ## Recommendation
 
-Do **not** modify `composer.json` yet. First confirm the compatible Yajra DataTables release and deployment image/package matrix. Then run the complete dependency upgrade in one isolated implementation phase with a real dependency install and test execution.
+Laravel 11 minor upgrade has been applied. Keep Laravel 12 deferred until the related dependency matrix and application compatibility work are completed together.
 
-Recommended next phase:
+Next phase for Laravel 12:
 
-1. Confirm production/development PHP runtime and deployment image.
-2. Identify a Yajra DataTables version supporting Laravel 12.
-3. Create an upgrade matrix and update all related dev dependencies together.
-4. Install dependencies in the application Docker image, not only the generic Composer image.
-5. Run the existing test suite and API smoke tests.
+1. Upgrade Yajra to v12 together with Laravel framework v12.
+2. Upgrade Tinker, Collision, PHPUnit, Ignition, and Sail as one matrix.
+3. Review Laravel 12 upgrade-guide changes in application code.
+4. Install dependencies in the application Docker image, not only on the host.
+5. Run migrations, the existing test suite, and API smoke tests.
 6. Commit only after the dependency install and regression gates pass.
 
 ## Current repository state
 
-- No application source was changed by this audit.
-- No dependency files were changed by this audit.
+- `composer.json` now requires Laravel `^11.57.0`.
+- `composer.lock` resolves Laravel `v11.57.2`.
+- Yajra DataTables remains `v11.0.0` for Laravel 11 compatibility.
 - The PRD commit remains `4995a91`.
-- This audit report is the only new file in this phase.
+- The Laravel 12 audit and Laravel 11 minor upgrade are documented in this file.
