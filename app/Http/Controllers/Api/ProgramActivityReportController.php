@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Master\Campaign;
 use App\Models\Master\ProgramActivityReport;
 use App\Models\Master\ProgramActivityReportItem;
+use App\Models\Master\ProgramActivityReportReceiptCleanup;
+use App\Services\ProgramActivityReportReceiptCleanupService;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Http\Request;
@@ -230,17 +232,20 @@ class ProgramActivityReportController extends Controller
             ->values()
             ->all();
 
-        // Remove files first; retain the report if storage cannot confirm removal.
-        if ($receiptPaths !== []) {
-            try {
-                if (Storage::disk('public')->delete($receiptPaths) !== true) {
-                    return response()->json(['message' => 'Receipt gagal dihapus dari penyimpanan.'], Response::HTTP_INTERNAL_SERVER_ERROR);
-                }
-            } catch (\Throwable $e) {
-                return response()->json(['message' => 'Receipt gagal dihapus dari penyimpanan.'], Response::HTTP_INTERNAL_SERVER_ERROR);
+        // Enqueue cleanup in the same transaction as report deletion.
+        \DB::transaction(function () use ($receiptPaths, $campaign, $report): void {
+            foreach ($receiptPaths as $path) {
+                ProgramActivityReportReceiptCleanup::firstOrCreate([
+                    'report_id' => $report->id,
+                    'path' => $path,
+                ], [
+                    'campaign_id' => $campaign->id,
+                ]);
             }
-        }
-        $report->delete();
+            $report->delete();
+        });
+
+        app(ProgramActivityReportReceiptCleanupService::class)->process();
 
         return response()->json(['message' => 'Draft laporan berhasil dihapus.']);
     }

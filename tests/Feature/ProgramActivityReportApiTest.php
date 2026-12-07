@@ -359,6 +359,60 @@ class ProgramActivityReportApiTest extends TestCase
         $this->assertDatabaseHas('program_activity_report_items', ['id' => $item['id']]);
     }
 
+    public function test_report_delete_failure_rolls_back_cleanup_outbox_and_preserves_receipt_file(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        Sanctum::actingAs($user);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'donation', 'amount' => 10000, 'donor_name' => 'Donor',
+        ])->json('data');
+        Storage::fake('public');
+        $item = $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+            'receipt' => UploadedFile::fake()->image('receipt.jpg'),
+        ])->assertCreated()->json('data');
+
+        $event = 'eloquent.deleting: '.\App\Models\Master\ProgramActivityReport::class;
+        \Event::listen($event, function (): void {
+            throw new \RuntimeException('forced report delete failure');
+        });
+        try {
+            $this->deleteJson("/api/campaigns/{$campaign['id']}/reports/{$report['id']}")->assertServerError();
+        } finally {
+            \Event::forget($event);
+        }
+
+        $this->assertDatabaseHas('program_activity_reports', ['id' => $report['id']]);
+        $this->assertDatabaseCount('program_activity_report_receipt_cleanups', 0);
+        Storage::disk('public')->assertExists($item['item_url']);
+    }
+
+    public function test_failed_cleanup_is_durable_and_command_retries_it(): void
+    {
+        Storage::fake('public');
+        $path = 'report-receipts/10/20/receipt.jpg';
+        Storage::disk('public')->put($path, 'receipt');
+        $cleanup = \App\Models\Master\ProgramActivityReportReceiptCleanup::create([
+            'campaign_id' => 10, 'report_id' => 20, 'path' => $path,
+        ]);
+
+        Storage::shouldReceive('disk')->once()->with('public')->andThrow(new \RuntimeException('storage unavailable'));
+        $this->artisan('reports:cleanup-receipts')->assertSuccessful();
+        $this->assertDatabaseHas('program_activity_report_receipt_cleanups', [
+            'id' => $cleanup->id, 'status' => 'failed', 'attempts' => 1,
+        ]);
+
+        app()->forgetInstance('filesystem');
+        Storage::clearResolvedInstance('filesystem');
+        Storage::fake('public');
+        Storage::disk('public')->put($path, 'receipt');
+        $this->artisan('reports:cleanup-receipts')->expectsOutput('1 receipt(s) cleaned.')->assertSuccessful();
+        $this->assertDatabaseHas('program_activity_report_receipt_cleanups', [
+            'id' => $cleanup->id, 'status' => 'completed', 'attempts' => 2,
+        ]);
+        Storage::disk('public')->assertMissing($path);
+    }
+
     public function test_destroy_does_not_delete_foreign_or_traversal_image_paths(): void
     {
         [$campaign, $volunteer, $user] = $this->fixture();
