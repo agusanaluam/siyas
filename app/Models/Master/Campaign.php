@@ -66,4 +66,9 @@ class Campaign extends Model
     {
         return $this->hasMany(ProgramLifecycleTransition::class, 'program_id', 'id');
     }
+
+    public function activityReports()
+    {
+        return $this->hasMany(ProgramActivityReport::class, 'program_id', 'id');
+    }
 }
