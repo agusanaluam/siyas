@@ -8,6 +8,8 @@ use App\Models\Master\Group;
 use App\Models\Master\Volunteer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -267,6 +269,60 @@ class ProgramActivityReportApiTest extends TestCase
         $this->getJson("/api/campaigns/{$campaign->id}/reports/review")->assertForbidden();
         $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", ['status' => 'approved'])
             ->assertForbidden();
+    }
+
+    public function test_assigned_volunteer_can_upload_and_delete_receipt_on_donation_draft(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        Sanctum::actingAs($user);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'donation', 'amount' => 10000, 'donor_name' => 'Donor',
+        ])->json('data');
+        Storage::fake('public');
+
+        $response = $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+            'receipt' => UploadedFile::fake()->image('receipt.jpg'), 'caption' => 'Receipt',
+        ])->assertCreated();
+        $item = $response->json('data');
+        $this->assertSame('image', $item['item_type']);
+        $this->assertSame('Receipt', $item['item_caption']);
+        Storage::disk('public')->assertExists($item['item_url']);
+        $this->deleteJson("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt/{$item['id']}")->assertOk();
+        $this->assertDatabaseMissing('program_activity_report_items', ['id' => $item['id']]);
+        Storage::disk('public')->assertMissing($item['item_url']);
+    }
+
+    public function test_receipt_upload_requires_donation_draft_active_owner_and_valid_image(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        Sanctum::actingAs($user);
+        $activity = $this->postJson("/api/campaigns/{$campaign->id}/reports", ['report_type' => 'activity'])->json('data');
+        $donation = $this->postJson("/api/campaigns/{$campaign->id}/reports", ['report_type' => 'donation', 'amount' => 1, 'donor_name' => 'D'])->json('data');
+        Storage::fake('public');
+        $base = "/api/campaigns/{$campaign->id}/reports/";
+        $this->post($base.$activity['id'].'/receipt', ['receipt' => UploadedFile::fake()->image('x.jpg')])->assertUnprocessable();
+        $this->post($base.$donation['id'].'/receipt', ['receipt' => UploadedFile::fake()->create('x.exe', 10, 'application/octet-stream')])->assertUnprocessable();
+        $this->post($base.$donation['id'].'/receipt', ['receipt' => UploadedFile::fake()->image('x.jpg')->size(2049)])->assertUnprocessable();
+        $this->postJson($base.$donation['id'].'/submit')->assertOk();
+        $this->post($base.$donation['id'].'/receipt', ['receipt' => UploadedFile::fake()->image('x.jpg')])->assertUnprocessable();
+    }
+
+    public function test_receipt_access_is_scoped_and_reviewers_can_read_metadata_only(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        Sanctum::actingAs($user);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", ['report_type' => 'donation', 'amount' => 1, 'donor_name' => 'D'])->json('data');
+        Storage::fake('public');
+        $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", ['receipt' => UploadedFile::fake()->image('x.jpg')])->assertCreated();
+        $this->postJson("/api/campaigns/{$campaign->id}/reports/{$report['id']}/submit")->assertOk();
+        [, $coordinator, $coordinatorUser] = $this->coordinatorFixture();
+        $this->assign($campaign, $coordinator, 'coordinator');
+        Sanctum::actingAs($coordinatorUser);
+        $this->getJson("/api/campaigns/{$campaign->id}/reports/review")->assertOk()->assertJsonPath('data.0.items.0.item_type', 'image');
+        $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", ['receipt' => UploadedFile::fake()->image('x.jpg')])->assertForbidden();
     }
 
     private function createReport(Campaign $campaign, User $user, string $content): int

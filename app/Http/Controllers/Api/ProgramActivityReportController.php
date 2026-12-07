@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Master\Campaign;
 use App\Models\Master\ProgramActivityReport;
+use App\Models\Master\ProgramActivityReportItem;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
@@ -159,6 +161,31 @@ class ProgramActivityReportController extends Controller
 
         $report->update(['status' => 'submitted', 'submitted_at' => now()]);
         return response()->json(['message' => 'Laporan berhasil dikirim.', 'data' => $report->fresh()->load('items')]);
+    }
+
+    public function uploadReceipt(Request $request, Campaign $campaign, ProgramActivityReport $report)
+    {
+        $this->ensureOwner($request, $campaign, $report);
+        abort_if($report->report_type !== 'donation' || $report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Receipt hanya dapat ditambahkan ke draft laporan donasi.');
+        $validated = $request->validate([
+            'receipt' => ['required', 'file', 'mimetypes:image/jpeg,image/png,image/webp', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+            'caption' => ['nullable', 'string', 'max:2000'],
+        ]);
+        $path = 'report-receipts/'.$campaign->id.'/'.$report->id.'/'.
+            sha1($report->id.'|'.microtime(true).'|'.$request->file('receipt')->getClientOriginalName()).'.'.$request->file('receipt')->extension();
+        Storage::disk('public')->putFileAs(dirname($path), $validated['receipt'], basename($path));
+        $item = $report->items()->create(['item_type' => 'image', 'item_url' => $path, 'item_caption' => $validated['caption'] ?? null, 'order_index' => (int) $report->items()->max('order_index') + 1]);
+        return response()->json(['message' => 'Receipt berhasil diunggah.', 'data' => $item], Response::HTTP_CREATED);
+    }
+
+    public function deleteReceipt(Request $request, Campaign $campaign, ProgramActivityReport $report, ProgramActivityReportItem $item)
+    {
+        $this->ensureOwner($request, $campaign, $report);
+        abort_if($report->report_type !== 'donation' || $report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Receipt hanya dapat dihapus dari draft laporan donasi.');
+        abort_if($item->report_id !== $report->id || $item->item_type !== 'image', Response::HTTP_NOT_FOUND, 'Receipt tidak ditemukan.');
+        Storage::disk('public')->delete($item->item_url);
+        $item->delete();
+        return response()->json(['message' => 'Receipt berhasil dihapus.']);
     }
 
     public function destroy(Request $request, Campaign $campaign, ProgramActivityReport $report)
