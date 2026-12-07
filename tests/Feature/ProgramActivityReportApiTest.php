@@ -322,7 +322,7 @@ class ProgramActivityReportApiTest extends TestCase
         $this->assign($campaign, $coordinator, 'coordinator');
         Sanctum::actingAs($coordinatorUser);
         $this->getJson("/api/campaigns/{$campaign->id}/reports/review")->assertOk()->assertJsonPath('data.0.items.0.item_type', 'image');
-        $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", ['receipt' => UploadedFile::fake()->image('x.jpg')])->assertForbidden();
+        $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", ['receipt' => UploadedFile::fake()->image('x.jpg')])->assertNotFound();
     }
 
     private function createReport(Campaign $campaign, User $user, string $content): int
