@@ -65,7 +65,7 @@ class ProgramActivityReportController extends Controller
                 'status' => 'draft',
             ]);
         } catch (QueryException $e) {
-            if ($e->getSqlState() === '23000' && ! empty($validated['idempotency_key'])) {
+            if ((string) $e->getCode() === '23000' && ! empty($validated['idempotency_key'])) {
                 $existing = ProgramActivityReport::where('idempotency_key', $validated['idempotency_key'])
                     ->where('volunteer_id', $request->user()->volunteer_id)
                     ->where('program_id', $campaign->id)
