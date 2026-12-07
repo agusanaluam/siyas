@@ -173,8 +173,28 @@ class ProgramActivityReportController extends Controller
         ]);
         $path = 'report-receipts/'.$campaign->id.'/'.$report->id.'/'.
             sha1($report->id.'|'.microtime(true).'|'.$request->file('receipt')->getClientOriginalName()).'.'.$request->file('receipt')->extension();
-        Storage::disk('public')->putFileAs(dirname($path), $validated['receipt'], basename($path));
-        $item = $report->items()->create(['item_type' => 'image', 'item_url' => $path, 'item_caption' => $validated['caption'] ?? null, 'order_index' => (int) $report->items()->max('order_index') + 1]);
+        $disk = Storage::disk('public');
+        $writtenPath = null;
+
+        try {
+            $writtenPath = $disk->putFileAs(dirname($path), $validated['receipt'], basename($path));
+            if ($writtenPath !== $path) {
+                throw new \RuntimeException('Receipt file could not be written.');
+            }
+
+            $item = $report->items()->create([
+                'item_type' => 'image',
+                'item_url' => $path,
+                'item_caption' => $validated['caption'] ?? null,
+                'order_index' => (int) $report->items()->max('order_index') + 1,
+            ]);
+        } catch (\Throwable $e) {
+            // Remove both the requested path and any path returned by the disk.
+            // This covers partial writes and item insert failures alike.
+            $disk->delete(array_values(array_unique(array_filter([$path, $writtenPath], 'is_string'))));
+            throw $e;
+        }
+
         return response()->json(['message' => 'Receipt berhasil diunggah.', 'data' => $item], Response::HTTP_CREATED);
     }
 
@@ -192,7 +212,21 @@ class ProgramActivityReportController extends Controller
     {
         $this->ensureOwner($request, $campaign, $report);
         abort_if($report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan yang sudah dikirim tidak dapat dihapus.');
+        $receiptPaths = $report->items()
+            ->where('item_type', 'image')
+            ->whereNotNull('item_url')
+            ->pluck('item_url')
+            ->filter()
+            ->values()
+            ->all();
+
+        // Delete the database record first so a failed database operation cannot
+        // remove files belonging to a report that still exists.
         $report->delete();
+        if ($receiptPaths !== []) {
+            Storage::disk('public')->delete($receiptPaths);
+        }
+
         return response()->json(['message' => 'Draft laporan berhasil dihapus.']);
     }
 

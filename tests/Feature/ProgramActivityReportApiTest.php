@@ -271,6 +271,73 @@ class ProgramActivityReportApiTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_deleting_draft_report_removes_receipt_files_but_not_unrelated_items(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        Sanctum::actingAs($user);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'donation', 'amount' => 10000, 'donor_name' => 'Donor',
+        ])->json('data');
+        Storage::fake('public');
+        $receipt = $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+            'receipt' => UploadedFile::fake()->image('receipt.jpg'),
+        ])->assertCreated()->json('data');
+        $otherPath = 'unrelated/item.txt';
+        Storage::disk('public')->put($otherPath, 'keep');
+        \App\Models\Master\ProgramActivityReportItem::create([
+            'report_id' => $report['id'], 'item_type' => 'text', 'item_url' => $otherPath,
+        ]);
+
+        $this->deleteJson("/api/campaigns/{$campaign->id}/reports/{$report['id']}")->assertOk();
+        Storage::disk('public')->assertMissing($receipt['item_url']);
+        Storage::disk('public')->assertExists($otherPath);
+    }
+
+    public function test_failed_receipt_item_insert_removes_written_file_and_creates_no_item(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        Sanctum::actingAs($user);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'donation', 'amount' => 10000, 'donor_name' => 'Donor',
+        ])->json('data');
+        Storage::fake('public');
+        $itemModel = \App\Models\Master\ProgramActivityReportItem::class;
+        \Event::listen('eloquent.creating: '.$itemModel, static function (): void {
+            throw new \RuntimeException('simulated item insert failure');
+        });
+
+        try {
+            $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+                'receipt' => UploadedFile::fake()->image('receipt.jpg'),
+            ])->assertServerError();
+        } finally {
+            \Event::forget('eloquent.creating: '.$itemModel);
+        }
+        $this->assertDatabaseCount('program_activity_report_items', 0);
+        $this->assertCount(0, Storage::disk('public')->allFiles());
+    }
+
+    public function test_failed_receipt_storage_write_creates_no_item(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        Sanctum::actingAs($user);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'donation', 'amount' => 10000, 'donor_name' => 'Donor',
+        ])->json('data');
+        Storage::fake('public');
+        Storage::shouldReceive('disk')->with('public')->andReturnSelf();
+        Storage::shouldReceive('putFileAs')->once()->andReturn(false);
+        Storage::shouldReceive('delete')->once();
+
+        $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+            'receipt' => UploadedFile::fake()->image('receipt.jpg'),
+        ])->assertServerError();
+        $this->assertDatabaseCount('program_activity_report_items', 0);
+    }
+
     public function test_assigned_volunteer_can_upload_and_delete_receipt_on_donation_draft(): void
     {
         [$campaign, $volunteer, $user] = $this->fixture();
