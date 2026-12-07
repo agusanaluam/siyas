@@ -338,6 +338,53 @@ class ProgramActivityReportApiTest extends TestCase
         $this->assertDatabaseCount('program_activity_report_items', 0);
     }
 
+    public function test_failed_receipt_storage_delete_retains_item(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        Sanctum::actingAs($user);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'donation', 'amount' => 10000, 'donor_name' => 'Donor',
+        ])->json('data');
+        Storage::fake('public');
+        $item = $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+            'receipt' => UploadedFile::fake()->image('receipt.jpg'),
+        ])->assertCreated()->json('data');
+
+        Storage::shouldReceive('disk')->with('public')->andReturnSelf();
+        Storage::shouldReceive('delete')->once()->with($item['item_url'])->andReturn(false);
+
+        $this->deleteJson("/api/campaigns/{$campaign['id']}/reports/{$report['id']}/receipt/{$item['id']}")
+            ->assertServerError();
+        $this->assertDatabaseHas('program_activity_report_items', ['id' => $item['id']]);
+    }
+
+    public function test_destroy_does_not_delete_foreign_or_traversal_image_paths(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        Sanctum::actingAs($user);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'donation', 'amount' => 10000, 'donor_name' => 'Donor',
+        ])->json('data');
+        Storage::fake('public');
+        $paths = [
+            'report-receipts/999/999/foreign.jpg',
+            "report-receipts/{$campaign['id']}/{$report['id']}/../foreign.jpg",
+        ];
+        foreach ($paths as $path) {
+            Storage::disk('public')->put($path, 'keep');
+            \App\Models\Master\ProgramActivityReportItem::create([
+                'report_id' => $report['id'], 'item_type' => 'image', 'item_url' => $path,
+            ]);
+        }
+
+        $this->deleteJson("/api/campaigns/{$campaign['id']}/reports/{$report['id']}")->assertOk();
+        foreach ($paths as $path) {
+            Storage::disk('public')->assertExists($path);
+        }
+    }
+
     public function test_assigned_volunteer_can_upload_and_delete_receipt_on_donation_draft(): void
     {
         [$campaign, $volunteer, $user] = $this->fixture();

@@ -203,7 +203,17 @@ class ProgramActivityReportController extends Controller
         $this->ensureOwner($request, $campaign, $report);
         abort_if($report->report_type !== 'donation' || $report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Receipt hanya dapat dihapus dari draft laporan donasi.');
         abort_if($item->report_id !== $report->id || $item->item_type !== 'image', Response::HTTP_NOT_FOUND, 'Receipt tidak ditemukan.');
-        Storage::disk('public')->delete($item->item_url);
+        abort_unless($this->isReceiptPath($item->item_url, $campaign->id, $report->id), Response::HTTP_UNPROCESSABLE_ENTITY, 'Path receipt tidak valid.');
+
+        try {
+            $deleted = Storage::disk('public')->delete($item->item_url);
+        } catch (\Throwable $e) {
+            return response()->json(['message' => 'Receipt gagal dihapus dari penyimpanan.'], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+        if ($deleted !== true) {
+            return response()->json(['message' => 'Receipt gagal dihapus dari penyimpanan.'], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+
         $item->delete();
         return response()->json(['message' => 'Receipt berhasil dihapus.']);
     }
@@ -216,18 +226,41 @@ class ProgramActivityReportController extends Controller
             ->where('item_type', 'image')
             ->whereNotNull('item_url')
             ->pluck('item_url')
-            ->filter()
+            ->filter(fn ($path) => $this->isReceiptPath($path, $campaign->id, $report->id))
             ->values()
             ->all();
 
-        // Delete the database record first so a failed database operation cannot
-        // remove files belonging to a report that still exists.
-        $report->delete();
+        // Remove files first; retain the report if storage cannot confirm removal.
         if ($receiptPaths !== []) {
-            Storage::disk('public')->delete($receiptPaths);
+            try {
+                if (Storage::disk('public')->delete($receiptPaths) !== true) {
+                    return response()->json(['message' => 'Receipt gagal dihapus dari penyimpanan.'], Response::HTTP_INTERNAL_SERVER_ERROR);
+                }
+            } catch (\Throwable $e) {
+                return response()->json(['message' => 'Receipt gagal dihapus dari penyimpanan.'], Response::HTTP_INTERNAL_SERVER_ERROR);
+            }
         }
+        $report->delete();
 
         return response()->json(['message' => 'Draft laporan berhasil dihapus.']);
+    }
+
+    private function isReceiptPath(?string $path, int $campaignId, int $reportId): bool
+    {
+        if (! is_string($path) || str_contains($path, '\\')) {
+            return false;
+        }
+
+        $matches = [];
+        if (preg_match('#\\Areport-receipts/(\\d+)/(\\d+)/([A-Za-z0-9][A-Za-z0-9._-]*)\\z#D', $path, $matches) !== 1) {
+            return false;
+        }
+
+        return (int) $matches[1] === $campaignId
+            && (int) $matches[2] === $reportId
+            && $matches[3] !== '.'
+            && $matches[3] !== '..'
+            && ! str_contains($matches[3], '..');
     }
 
     private function ensureReviewer(Request $request, Campaign $campaign): void
