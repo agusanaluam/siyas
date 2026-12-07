@@ -12,7 +12,15 @@ class ProgramActivityReport extends Model
     protected $casts = [
         'report_type' => 'string',
         'status' => 'string',
+        'submitted_at' => 'datetime',
+        'reviewed_at' => 'datetime',
+        'approved_at' => 'datetime',
     ];
+
+    public function reviews()
+    {
+        return $this->hasMany(ProgramActivityReportReview::class, 'report_id');
+    }
 
     public function program()
     {

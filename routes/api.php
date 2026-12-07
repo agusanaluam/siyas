@@ -92,7 +92,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/{campaign}/lifecycle', [\App\Http\Controllers\Api\ProgramLifecycleController::class, 'show']);
         Route::patch('/{campaign}/lifecycle', [\App\Http\Controllers\Api\ProgramLifecycleController::class, 'update']);
         Route::get('/{campaign}/reports', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'index']);
+        Route::get('/{campaign}/reports/review', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'reviewIndex']);
         Route::post('/{campaign}/reports', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'store']);
+        Route::patch('/{campaign}/reports/{report}/review', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'review']);
         Route::put('/{campaign}/reports/{report}', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'update']);
         Route::post('/{campaign}/reports/{report}/submit', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'submit']);
         Route::delete('/{campaign}/reports/{report}', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'destroy']);

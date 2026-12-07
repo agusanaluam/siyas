@@ -120,24 +120,202 @@ class ProgramActivityReportApiTest extends TestCase
             ->assertUnprocessable();
     }
 
-    private function fixture(): array
+    public function test_coordinator_can_list_only_submitted_reports_for_assigned_program(): void
     {
-        $category = CampaignCategory::create(['name' => 'Category', 'pic' => 'PIC Test']);
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        $submitted = $this->createSubmittedReport($campaign, $user);
+        $this->createReport($campaign, $user, 'Draft report');
+        [, $coordinator, $coordinatorUser] = $this->coordinatorFixture();
+        $this->assign($campaign, $coordinator, 'coordinator');
+
+        Sanctum::actingAs($coordinatorUser);
+        $this->getJson("/api/campaigns/{$campaign->id}/reports/review")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $submitted);
+    }
+
+    public function test_coordinator_can_approve_submitted_report_with_note_and_audit_trail(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        $reportId = $this->createSubmittedReport($campaign, $user);
+        [, $coordinator, $coordinatorUser] = $this->coordinatorFixture();
+        $this->assign($campaign, $coordinator, 'coordinator');
+
+        Sanctum::actingAs($coordinatorUser);
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", [
+            'status' => 'approved', 'note' => 'Evidence verified.',
+        ])->assertOk()->assertJsonPath('data.status', 'approved');
+
+        $this->assertDatabaseHas('program_activity_reports', [
+            'id' => $reportId, 'status' => 'approved', 'reviewed_by' => $coordinatorUser->id,
+            'review_note' => 'Evidence verified.',
+        ]);
+        $this->assertDatabaseHas('program_activity_report_reviews', [
+            'report_id' => $reportId, 'actor_id' => $coordinatorUser->id,
+            'previous_status' => 'submitted', 'new_status' => 'approved', 'note' => 'Evidence verified.',
+        ]);
+        $audit = \DB::table('program_activity_report_reviews')->where('report_id', $reportId)->first();
+        $this->assertNotNull($audit->created_at);
+        $this->assertNotNull($audit->updated_at);
+    }
+
+    public function test_second_review_returns_conflict_without_a_second_audit(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        $reportId = $this->createSubmittedReport($campaign, $user);
+        [, $coordinator, $coordinatorUser] = $this->coordinatorFixture();
+        $this->assign($campaign, $coordinator, 'coordinator');
+        Sanctum::actingAs($coordinatorUser);
+
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", [
+            'status' => 'approved', 'note' => 'First decision.',
+        ])->assertOk();
+        $this->assertDatabaseCount('program_activity_report_reviews', 1);
+
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", [
+            'status' => 'rejected', 'note' => 'Second decision.',
+        ])->assertUnprocessable();
+        $this->assertDatabaseCount('program_activity_report_reviews', 1);
+        $this->assertDatabaseHas('program_activity_reports', [
+            'id' => $reportId, 'status' => 'approved', 'review_note' => 'First decision.',
+        ]);
+    }
+
+    public function test_rejection_requires_note(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        $reportId = $this->createSubmittedReport($campaign, $user);
+        [, $coordinator, $coordinatorUser] = $this->coordinatorFixture();
+        $this->assign($campaign, $coordinator, 'coordinator');
+        Sanctum::actingAs($coordinatorUser);
+
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", ['status' => 'rejected'])
+            ->assertUnprocessable()->assertJsonPath('message', 'The note field is required.');
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", [
+            'status' => 'rejected', 'note' => 'Receipt is unreadable.',
+        ])->assertOk()->assertJsonPath('data.status', 'rejected');
+    }
+
+    public function test_volunteer_and_wrong_program_coordinator_cannot_review(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        $reportId = $this->createSubmittedReport($campaign, $user);
+
+        Sanctum::actingAs($user);
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", ['status' => 'approved'])
+            ->assertForbidden();
+
+        [$otherCampaign, $coordinator, $coordinatorUser] = $this->coordinatorFixture();
+        $this->assign($otherCampaign, $coordinator, 'coordinator');
+        Sanctum::actingAs($coordinatorUser);
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", ['status' => 'approved'])
+            ->assertForbidden();
+    }
+
+    public function test_administrator_and_root_can_review_without_assignment(): void
+    {
+        foreach (['administrator', 'root'] as $level) {
+            [$campaign, $volunteer, $user] = $this->fixture($level);
+            $this->assign($campaign, $volunteer);
+            $reportId = $this->createSubmittedReport($campaign, $user);
+            $admin = User::create([
+                'name' => $level, 'email' => $level.$reportId.'@example.test',
+                'password' => 'password', 'level' => $level,
+            ]);
+            Sanctum::actingAs($admin);
+            $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", ['status' => 'approved'])
+                ->assertOk();
+        }
+    }
+
+    public function test_draft_and_already_reviewed_reports_cannot_be_reviewed(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        $draftId = $this->createReport($campaign, $user, 'Draft');
+        $submittedId = $this->createSubmittedReport($campaign, $user);
+        [, $coordinator, $coordinatorUser] = $this->coordinatorFixture();
+        $this->assign($campaign, $coordinator, 'coordinator');
+        Sanctum::actingAs($coordinatorUser);
+
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$draftId}/review", ['status' => 'approved'])
+            ->assertUnprocessable();
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$submittedId}/review", ['status' => 'approved'])
+            ->assertOk();
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$submittedId}/review", ['status' => 'rejected', 'note' => 'No'])
+            ->assertUnprocessable();
+    }
+
+    public function test_inactive_coordinator_loses_review_access(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        $reportId = $this->createSubmittedReport($campaign, $user);
+        [, $coordinator, $coordinatorUser] = $this->coordinatorFixture();
+        $assignment = $campaign->assignments()->create([
+            'volunteer_id' => $coordinator->id, 'role' => 'coordinator', 'status' => 'active', 'assigned_at' => now(),
+        ]);
+        $assignment->update(['status' => 'inactive', 'ended_at' => now()]);
+        Sanctum::actingAs($coordinatorUser);
+
+        $this->getJson("/api/campaigns/{$campaign->id}/reports/review")->assertForbidden();
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", ['status' => 'approved'])
+            ->assertForbidden();
+    }
+
+    private function createReport(Campaign $campaign, User $user, string $content): int
+    {
+        Sanctum::actingAs($user);
+        return $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'activity', 'content' => $content,
+        ])->json('data.id');
+    }
+
+    private function createSubmittedReport(Campaign $campaign, User $user): int
+    {
+        $id = $this->createReport($campaign, $user, 'Submitted report');
+        $this->postJson("/api/campaigns/{$campaign->id}/reports/{$id}/submit")->assertOk();
+        return $id;
+    }
+
+    private function coordinatorFixture(): array
+    {
+        $category = CampaignCategory::create(['name' => 'Coordinator Category '.uniqid(), 'pic' => 'PIC Test']);
         $campaign = Campaign::create([
-            'category_id' => $category->id, 'name' => 'Report Program', 'description' => 'Test',
+            'category_id' => $category->id, 'name' => 'Coordinator Program '.uniqid(), 'description' => 'Test',
             'status' => 2, 'start_date' => now(), 'end_date' => now()->addMonth(),
             'pic' => 'PIC Test', 'target_amount' => 100000, 'target_object' => 10, 'close_type' => 1,
         ]);
-        $group = Group::create(['name' => 'Group', 'description' => 'Test']);
-        $volunteer = Volunteer::create(['group_id' => $group->id, 'name' => 'Volunteer', 'email' => 'volunteer@example.test', 'status' => true]);
-        $user = User::create(['name' => 'Volunteer', 'email' => 'user@example.test', 'password' => 'password', 'level' => 'volunteer', 'volunteer_id' => $volunteer->id]);
+        $group = Group::create(['name' => 'Coordinator Group '.uniqid(), 'description' => 'Test']);
+        $volunteer = Volunteer::create(['group_id' => $group->id, 'name' => 'Coordinator', 'email' => uniqid().'@example.test', 'status' => true]);
+        $user = User::create(['name' => 'Coordinator', 'email' => uniqid().'@example.test', 'password' => 'password', 'level' => 'volunteer', 'volunteer_id' => $volunteer->id]);
         return [$campaign, $volunteer, $user];
     }
 
-    private function assign(Campaign $campaign, Volunteer $volunteer): void
+    private function fixture(string $suffix = ''): array
+    {
+        $category = CampaignCategory::create(['name' => 'Category '.$suffix, 'pic' => 'PIC Test']);
+        $campaign = Campaign::create([
+            'category_id' => $category->id, 'name' => 'Report Program '.$suffix, 'description' => 'Test',
+            'status' => 2, 'start_date' => now(), 'end_date' => now()->addMonth(),
+            'pic' => 'PIC Test', 'target_amount' => 100000, 'target_object' => 10, 'close_type' => 1,
+        ]);
+        $group = Group::create(['name' => 'Group '.$suffix, 'description' => 'Test']);
+        $volunteer = Volunteer::create(['group_id' => $group->id, 'name' => 'Volunteer', 'email' => 'volunteer'.$suffix.'@example.test', 'status' => true]);
+        $user = User::create(['name' => 'Volunteer', 'email' => 'user'.$suffix.'@example.test', 'password' => 'password', 'level' => 'volunteer', 'volunteer_id' => $volunteer->id]);
+        return [$campaign, $volunteer, $user];
+    }
+
+    private function assign(Campaign $campaign, Volunteer $volunteer, string $role = 'volunteer'): void
     {
         $campaign->assignments()->create([
-            'volunteer_id' => $volunteer->id, 'role' => 'volunteer', 'status' => 'active', 'assigned_at' => now(),
+            'volunteer_id' => $volunteer->id, 'role' => $role, 'status' => 'active', 'assigned_at' => now(),
         ]);
     }
 }
