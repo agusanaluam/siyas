@@ -122,6 +122,23 @@ class ProgramActivityReportApiTest extends TestCase
             ->assertUnprocessable();
     }
 
+    public function test_update_rechecks_locked_report_state_before_mutating(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        Sanctum::actingAs($user);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'activity', 'content' => 'Original',
+        ])->json('data');
+        $this->postJson("/api/campaigns/{$campaign->id}/reports/{$report['id']}/submit")->assertOk();
+
+        $this->putJson("/api/campaigns/{$campaign->id}/reports/{$report['id']}", ['content' => 'Must not change'])
+            ->assertUnprocessable();
+        $this->assertDatabaseHas('program_activity_reports', [
+            'id' => $report['id'], 'status' => 'submitted', 'content' => 'Original',
+        ]);
+    }
+
     public function test_coordinator_can_list_only_submitted_reports_for_assigned_program(): void
     {
         [$campaign, $volunteer, $user] = $this->fixture();
@@ -338,7 +355,7 @@ class ProgramActivityReportApiTest extends TestCase
         $this->assertDatabaseCount('program_activity_report_items', 0);
     }
 
-    public function test_failed_receipt_storage_delete_retains_item(): void
+    public function test_failed_receipt_storage_delete_leaves_durable_cleanup_after_item_delete(): void
     {
         [$campaign, $volunteer, $user] = $this->fixture();
         $this->assign($campaign, $volunteer);
@@ -355,8 +372,11 @@ class ProgramActivityReportApiTest extends TestCase
         Storage::shouldReceive('delete')->once()->with($item['item_url'])->andReturn(false);
 
         $this->deleteJson("/api/campaigns/{$campaign['id']}/reports/{$report['id']}/receipt/{$item['id']}")
-            ->assertServerError();
-        $this->assertDatabaseHas('program_activity_report_items', ['id' => $item['id']]);
+            ->assertOk();
+        $this->assertDatabaseMissing('program_activity_report_items', ['id' => $item['id']]);
+        $this->assertDatabaseHas('program_activity_report_receipt_cleanups', [
+            'report_id' => $report['id'], 'path' => $item['item_url'], 'status' => 'failed',
+        ]);
     }
 
     public function test_report_delete_failure_rolls_back_cleanup_outbox_and_preserves_receipt_file(): void

@@ -78,6 +78,7 @@ class ProgramActivityReportReceiptCleanupService
                 ProgramActivityReportReceiptCleanup::query()
                     ->whereKey($cleanup->id)
                     ->where('status', 'processing')
+                    ->where('processing_started_at', $cleanup->processing_started_at)
                     ->update(['status' => 'failed', 'last_error' => $e->getMessage()]);
             }
         }
