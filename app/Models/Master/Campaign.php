@@ -51,4 +51,9 @@ class Campaign extends Model
     {
         return $this->belongsTo(DonationDetail::class);
     }
+
+    public function assignments()
+    {
+        return $this->hasMany(ProgramAssignment::class, 'program_id', 'id');
+    }
 }
