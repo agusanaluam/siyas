@@ -89,6 +89,10 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     Route::prefix('campaigns')->group(function () {
+        Route::get('/{campaign}/assignments', [\App\Http\Controllers\Api\ProgramAssignmentController::class, 'index']);
+        Route::post('/{campaign}/assignments', [\App\Http\Controllers\Api\ProgramAssignmentController::class, 'store']);
+        Route::put('/{campaign}/assignments/{assignment}', [\App\Http\Controllers\Api\ProgramAssignmentController::class, 'update']);
+        Route::delete('/{campaign}/assignments/{assignment}', [\App\Http\Controllers\Api\ProgramAssignmentController::class, 'destroy']);
         Route::get('/pending', [\App\Http\Controllers\Api\CampaignController::class, 'getPending']);
         Route::get('/running', [\App\Http\Controllers\Api\CampaignController::class, 'getRunning']);
         Route::get('/closed', [\App\Http\Controllers\Api\CampaignController::class, 'getClosed']);

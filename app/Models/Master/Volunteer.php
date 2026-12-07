@@ -42,4 +42,9 @@ class Volunteer extends Model
     {
         return $this->hasMany(Donation::class, 'volunteer_id', 'id');
     }
+
+    public function programAssignments()
+    {
+        return $this->hasMany(ProgramAssignment::class, 'volunteer_id', 'id');
+    }
 }
