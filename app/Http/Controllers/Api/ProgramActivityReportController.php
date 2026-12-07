@@ -8,6 +8,7 @@ use App\Models\Master\ProgramActivityReport;
 use App\Models\Master\ProgramActivityReportItem;
 use App\Models\Master\ProgramActivityReportReceiptCleanup;
 use App\Services\ProgramActivityReportReceiptCleanupService;
+use App\Services\ProgramActivityReportReceiptPathValidator;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Http\Request;
@@ -252,20 +253,7 @@ class ProgramActivityReportController extends Controller
 
     private function isReceiptPath(?string $path, int $campaignId, int $reportId): bool
     {
-        if (! is_string($path) || str_contains($path, '\\')) {
-            return false;
-        }
-
-        $matches = [];
-        if (preg_match('#\\Areport-receipts/(\\d+)/(\\d+)/([A-Za-z0-9][A-Za-z0-9._-]*)\\z#D', $path, $matches) !== 1) {
-            return false;
-        }
-
-        return (int) $matches[1] === $campaignId
-            && (int) $matches[2] === $reportId
-            && $matches[3] !== '.'
-            && $matches[3] !== '..'
-            && ! str_contains($matches[3], '..');
+        return ProgramActivityReportReceiptPathValidator::isValid($path, $campaignId, $reportId);
     }
 
     private function ensureReviewer(Request $request, Campaign $campaign): void

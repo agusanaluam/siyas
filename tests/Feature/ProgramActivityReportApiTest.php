@@ -413,6 +413,44 @@ class ProgramActivityReportApiTest extends TestCase
         Storage::disk('public')->assertMissing($path);
     }
 
+    public function test_cleanup_marks_poisoned_outbox_path_failed_without_deleting_it(): void
+    {
+        Storage::fake('public');
+        $path = 'report-receipts/999/20/foreign.jpg';
+        Storage::disk('public')->put($path, 'keep');
+        $cleanup = \App\Models\Master\ProgramActivityReportReceiptCleanup::create([
+            'campaign_id' => 10, 'report_id' => 20, 'path' => $path,
+        ]);
+
+        $processed = app(\App\Services\ProgramActivityReportReceiptCleanupService::class)->process();
+
+        $this->assertSame(0, $processed);
+        $this->assertDatabaseHas('program_activity_report_receipt_cleanups', [
+            'id' => $cleanup->id, 'status' => 'failed', 'attempts' => 1,
+            'last_error' => 'Invalid report receipt cleanup path.',
+        ]);
+        Storage::disk('public')->assertExists($path);
+    }
+
+    public function test_cleanup_does_not_process_a_row_already_claimed_by_another_worker(): void
+    {
+        Storage::fake('public');
+        $path = 'report-receipts/10/20/receipt.jpg';
+        Storage::disk('public')->put($path, 'receipt');
+        $cleanup = \App\Models\Master\ProgramActivityReportReceiptCleanup::create([
+            'campaign_id' => 10, 'report_id' => 20, 'path' => $path,
+            'status' => 'processing', 'attempts' => 1,
+        ]);
+
+        $processed = app(\App\Services\ProgramActivityReportReceiptCleanupService::class)->process();
+
+        $this->assertSame(0, $processed);
+        $this->assertDatabaseHas('program_activity_report_receipt_cleanups', [
+            'id' => $cleanup->id, 'status' => 'processing', 'attempts' => 1,
+        ]);
+        Storage::disk('public')->assertExists($path);
+    }
+
     public function test_destroy_does_not_delete_foreign_or_traversal_image_paths(): void
     {
         [$campaign, $volunteer, $user] = $this->fixture();
