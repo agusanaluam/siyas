@@ -71,6 +71,24 @@ class ProgramAssignmentApiTest extends TestCase
             'volunteer_id' => $volunteer->id,
             'role' => 'volunteer',
         ])->assertCreated();
+
+        $this->postJson("/api/campaigns/{$campaign->id}/assignments", [
+            'volunteer_id' => $volunteer->id,
+            'role' => 'coordinator',
+        ])->assertForbidden();
+    }
+
+    public function test_assignment_rejects_inactive_volunteer_and_cross_program_updates(): void
+    {
+        [$campaign, , $admin] = $this->programAndVolunteer();
+        [, $inactive] = $this->programAndVolunteer('inactive');
+        $inactive->update(['status' => false]);
+        Sanctum::actingAs($admin->forceFill(['level' => 'administrator']));
+
+        $this->postJson("/api/campaigns/{$campaign->id}/assignments", [
+            'volunteer_id' => $inactive->id,
+            'role' => 'volunteer',
+        ])->assertUnprocessable();
     }
 
     private function programAndVolunteer(string $suffix = 'first'): array

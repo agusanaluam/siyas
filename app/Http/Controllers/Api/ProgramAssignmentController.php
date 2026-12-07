@@ -38,6 +38,7 @@ class ProgramAssignmentController extends Controller
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
         ]);
 
+        $this->ensureCoordinatorRoleMayBeAssigned($request, $validated['role']);
         $volunteer = Volunteer::with('user')->findOrFail($validated['volunteer_id']);
         if (! $volunteer->status || ! $volunteer->user) {
             return response()->json([
@@ -73,6 +74,16 @@ class ProgramAssignmentController extends Controller
             'role' => ['sometimes', Rule::in(['coordinator', 'volunteer'])],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
         ]);
+
+        $volunteer = $assignment->volunteer()->with('user')->firstOrFail();
+        if (($validated['status'] ?? $assignment->status) === 'active'
+            && (! $volunteer->status || ! $volunteer->user || $volunteer->trashed())) {
+            abort(422, 'Relawan harus aktif dan memiliki akun pengguna.');
+        }
+
+        if (array_key_exists('role', $validated)) {
+            $this->ensureCoordinatorRoleMayBeAssigned($request, $validated['role']);
+        }
 
         if (array_key_exists('status', $validated)) {
             $validated['ended_at'] = $validated['status'] === 'inactive' ? now() : null;
@@ -111,6 +122,15 @@ class ProgramAssignmentController extends Controller
                 ->exists();
 
         abort_unless($isCoordinator, Response::HTTP_FORBIDDEN, 'Anda tidak memiliki akses mengelola penugasan program ini.');
+    }
+
+    private function ensureCoordinatorRoleMayBeAssigned(Request $request, string $role): void
+    {
+        if ($role !== 'coordinator' || in_array($request->user()->level, ['administrator', 'root'], true)) {
+            return;
+        }
+
+        abort(Response::HTTP_FORBIDDEN, 'Hanya administrator atau root yang dapat menetapkan koordinator.');
     }
 
     private function ensureAssignmentBelongsToProgram(ProgramAssignment $assignment, Campaign $campaign): void
