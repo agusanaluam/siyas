@@ -16,10 +16,11 @@ return new class extends Migration
             $table->string('status', 20)->default('pending');
             $table->unsignedInteger('attempts')->default(0);
             $table->text('last_error')->nullable();
+            $table->timestamp('processing_started_at')->nullable();
             $table->timestamp('processed_at')->nullable();
             $table->timestamps();
             $table->unique(['report_id', 'path'], 'report_receipt_cleanup_unique');
-            $table->index(['status', 'id']);
+            $table->index(['status', 'processing_started_at', 'id'], 'receipt_cleanup_claim_idx');
         });
     }
 

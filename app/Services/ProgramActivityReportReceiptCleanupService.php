@@ -12,17 +12,30 @@ class ProgramActivityReportReceiptCleanupService
     public function process(int $limit = 100): int
     {
         $processed = 0;
+        $leaseExpiredBefore = now()->subMinutes(10);
         $candidateIds = ProgramActivityReportReceiptCleanup::query()
-            ->whereIn('status', ['pending', 'failed'])
+            ->where(function ($query) use ($leaseExpiredBefore): void {
+                $query->whereIn('status', ['pending', 'failed'])
+                    ->orWhere(function ($query) use ($leaseExpiredBefore): void {
+                        $query->where('status', 'processing')
+                            ->where('processing_started_at', '<=', $leaseExpiredBefore);
+                    });
+            })
             ->orderBy('id')
             ->limit($limit)
             ->pluck('id');
 
         foreach ($candidateIds as $candidateId) {
-            $cleanup = DB::transaction(function () use ($candidateId): ?ProgramActivityReportReceiptCleanup {
+            $cleanup = DB::transaction(function () use ($candidateId, $leaseExpiredBefore): ?ProgramActivityReportReceiptCleanup {
                 $candidate = ProgramActivityReportReceiptCleanup::query()
                     ->whereKey($candidateId)
-                    ->whereIn('status', ['pending', 'failed'])
+                    ->where(function ($query) use ($leaseExpiredBefore): void {
+                        $query->whereIn('status', ['pending', 'failed'])
+                            ->orWhere(function ($query) use ($leaseExpiredBefore): void {
+                                $query->where('status', 'processing')
+                                    ->where('processing_started_at', '<=', $leaseExpiredBefore);
+                            });
+                    })
                     ->lockForUpdate()
                     ->first();
 
@@ -32,6 +45,7 @@ class ProgramActivityReportReceiptCleanupService
 
                 $candidate->update([
                     'status' => 'processing',
+                    'processing_started_at' => now(),
                     'attempts' => $candidate->attempts + 1,
                 ]);
 
@@ -55,6 +69,7 @@ class ProgramActivityReportReceiptCleanupService
                 $updated = ProgramActivityReportReceiptCleanup::query()
                     ->whereKey($cleanup->id)
                     ->where('status', 'processing')
+                    ->where('processing_started_at', $cleanup->processing_started_at)
                     ->update(['status' => 'completed', 'processed_at' => now(), 'last_error' => null]);
                 if ($updated === 1) {
                     $processed++;

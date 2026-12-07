@@ -157,98 +157,80 @@ class ProgramActivityReportController extends Controller
     public function submit(Request $request, Campaign $campaign, ProgramActivityReport $report)
     {
         $this->ensureOwner($request, $campaign, $report);
-        abort_if($report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan sudah dikirim.');
-        if ($report->report_type === 'donation' && ($report->amount === null || blank($report->donor_name))) {
-            return response()->json(['message' => 'Laporan donasi memerlukan jumlah dan nama donatur.'], Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-
-        $report->update(['status' => 'submitted', 'submitted_at' => now()]);
-        return response()->json(['message' => 'Laporan berhasil dikirim.', 'data' => $report->fresh()->load('items')]);
+        $submittedReport = \DB::transaction(function () use ($request, $campaign, $report): ProgramActivityReport {
+            $lockedReport = $this->lockOwnedReport($request, $campaign, $report);
+            abort_if($lockedReport->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan sudah dikirim.');
+            if ($lockedReport->report_type === 'donation' && ($lockedReport->amount === null || blank($lockedReport->donor_name))) {
+                abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan donasi memerlukan jumlah dan nama donatur.');
+            }
+            $lockedReport->update(['status' => 'submitted', 'submitted_at' => now()]);
+            return $lockedReport;
+        });
+        return response()->json(['message' => 'Laporan berhasil dikirim.', 'data' => $submittedReport->fresh()->load('items')]);
     }
 
     public function uploadReceipt(Request $request, Campaign $campaign, ProgramActivityReport $report)
     {
         $this->ensureOwner($request, $campaign, $report);
-        abort_if($report->report_type !== 'donation' || $report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Receipt hanya dapat ditambahkan ke draft laporan donasi.');
         $validated = $request->validate([
             'receipt' => ['required', 'file', 'mimetypes:image/jpeg,image/png,image/webp', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'caption' => ['nullable', 'string', 'max:2000'],
         ]);
-        $path = 'report-receipts/'.$campaign->id.'/'.$report->id.'/'.
-            sha1($report->id.'|'.microtime(true).'|'.$request->file('receipt')->getClientOriginalName()).'.'.$request->file('receipt')->extension();
-        $disk = Storage::disk('public');
         $writtenPath = null;
-
+        $cleanupPath = null;
         try {
-            $writtenPath = $disk->putFileAs(dirname($path), $validated['receipt'], basename($path));
-            if ($writtenPath !== $path) {
-                throw new \RuntimeException('Receipt file could not be written.');
-            }
-
-            $item = $report->items()->create([
-                'item_type' => 'image',
-                'item_url' => $path,
-                'item_caption' => $validated['caption'] ?? null,
-                'order_index' => (int) $report->items()->max('order_index') + 1,
-            ]);
+            $item = \DB::transaction(function () use ($request, $campaign, $report, $validated, &$writtenPath, &$cleanupPath): ProgramActivityReportItem {
+                $lockedReport = $this->lockOwnedReport($request, $campaign, $report);
+                abort_if($lockedReport->report_type !== 'donation' || $lockedReport->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Receipt hanya dapat ditambahkan ke draft laporan donasi.');
+                $path = 'report-receipts/'.$campaign->id.'/'.$lockedReport->id.'/'.sha1($lockedReport->id.'|'.microtime(true).'|'.$request->file('receipt')->getClientOriginalName()).'.'.$request->file('receipt')->extension();
+                $cleanupPath = $path;
+                $disk = Storage::disk('public');
+                $writtenPath = $disk->putFileAs(dirname($path), $validated['receipt'], basename($path));
+                if ($writtenPath !== $path) throw new \RuntimeException('Receipt file could not be written.');
+                return $lockedReport->items()->create(['item_type'=>'image','item_url'=>$path,'item_caption'=>$validated['caption'] ?? null,'order_index'=>(int)$lockedReport->items()->max('order_index')+1]);
+            });
         } catch (\Throwable $e) {
-            // Remove both the requested path and any path returned by the disk.
-            // This covers partial writes and item insert failures alike.
-            $disk->delete(array_values(array_unique(array_filter([$path, $writtenPath], 'is_string'))));
+            if ($cleanupPath) Storage::disk('public')->delete(array_values(array_unique(array_filter([$cleanupPath, $writtenPath], 'is_string'))));
             throw $e;
         }
-
-        return response()->json(['message' => 'Receipt berhasil diunggah.', 'data' => $item], Response::HTTP_CREATED);
+        return response()->json(['message'=>'Receipt berhasil diunggah.','data'=>$item], Response::HTTP_CREATED);
     }
 
     public function deleteReceipt(Request $request, Campaign $campaign, ProgramActivityReport $report, ProgramActivityReportItem $item)
     {
         $this->ensureOwner($request, $campaign, $report);
-        abort_if($report->report_type !== 'donation' || $report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Receipt hanya dapat dihapus dari draft laporan donasi.');
-        abort_if($item->report_id !== $report->id || $item->item_type !== 'image', Response::HTTP_NOT_FOUND, 'Receipt tidak ditemukan.');
-        abort_unless($this->isReceiptPath($item->item_url, $campaign->id, $report->id), Response::HTTP_UNPROCESSABLE_ENTITY, 'Path receipt tidak valid.');
-
-        try {
-            $deleted = Storage::disk('public')->delete($item->item_url);
-        } catch (\Throwable $e) {
-            return response()->json(['message' => 'Receipt gagal dihapus dari penyimpanan.'], Response::HTTP_INTERNAL_SERVER_ERROR);
-        }
-        if ($deleted !== true) {
-            return response()->json(['message' => 'Receipt gagal dihapus dari penyimpanan.'], Response::HTTP_INTERNAL_SERVER_ERROR);
-        }
-
-        $item->delete();
-        return response()->json(['message' => 'Receipt berhasil dihapus.']);
+        try { \DB::transaction(function () use ($request,$campaign,$report,$item): void {
+            $lockedReport=$this->lockOwnedReport($request,$campaign,$report);
+            abort_if($lockedReport->report_type!=='donation'||$lockedReport->status!=='draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Receipt hanya dapat dihapus dari draft laporan donasi.');
+            $lockedItem=$lockedReport->items()->whereKey($item->id)->lockForUpdate()->first();
+            abort_if(!$lockedItem||$lockedItem->item_type!=='image', Response::HTTP_NOT_FOUND, 'Receipt tidak ditemukan.');
+            abort_unless($this->isReceiptPath($lockedItem->item_url,$campaign->id,$lockedReport->id), Response::HTTP_UNPROCESSABLE_ENTITY, 'Path receipt tidak valid.');
+            if (!Storage::disk('public')->delete($lockedItem->item_url)) throw new \RuntimeException('Receipt gagal dihapus dari penyimpanan.');
+            $lockedItem->delete();
+        }); } catch (\Throwable $e) { if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException) throw $e; return response()->json(['message'=>'Receipt gagal dihapus dari penyimpanan.'],500); }
+        return response()->json(['message'=>'Receipt berhasil dihapus.']);
     }
 
     public function destroy(Request $request, Campaign $campaign, ProgramActivityReport $report)
     {
-        $this->ensureOwner($request, $campaign, $report);
-        abort_if($report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan yang sudah dikirim tidak dapat dihapus.');
-        $receiptPaths = $report->items()
-            ->where('item_type', 'image')
-            ->whereNotNull('item_url')
-            ->pluck('item_url')
-            ->filter(fn ($path) => $this->isReceiptPath($path, $campaign->id, $report->id))
-            ->values()
-            ->all();
-
-        // Enqueue cleanup in the same transaction as report deletion.
-        \DB::transaction(function () use ($receiptPaths, $campaign, $report): void {
-            foreach ($receiptPaths as $path) {
-                ProgramActivityReportReceiptCleanup::firstOrCreate([
-                    'report_id' => $report->id,
-                    'path' => $path,
-                ], [
-                    'campaign_id' => $campaign->id,
-                ]);
-            }
-            $report->delete();
+        $this->ensureOwner($request,$campaign,$report);
+        \DB::transaction(function () use ($request,$campaign,$report): void {
+            $lockedReport=$this->lockOwnedReport($request,$campaign,$report);
+            abort_if($lockedReport->status!=='draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan yang sudah dikirim tidak dapat dihapus.');
+            $paths=$lockedReport->items()->where('item_type','image')->whereNotNull('item_url')->pluck('item_url')->filter(fn($path)=>$this->isReceiptPath($path,$campaign->id,$lockedReport->id))->values()->all();
+            foreach($paths as $path) ProgramActivityReportReceiptCleanup::firstOrCreate(['report_id'=>$lockedReport->id,'path'=>$path],['campaign_id'=>$campaign->id]);
+            $lockedReport->delete();
         });
-
         app(ProgramActivityReportReceiptCleanupService::class)->process();
+        return response()->json(['message'=>'Draft laporan berhasil dihapus.']);
+    }
 
-        return response()->json(['message' => 'Draft laporan berhasil dihapus.']);
+    private function lockOwnedReport(Request $request, Campaign $campaign, ProgramActivityReport $report): ProgramActivityReport
+    {
+        $locked=ProgramActivityReport::query()->whereKey($report->id)->where('program_id',$campaign->id)->where('volunteer_id',$request->user()->volunteer_id)->lockForUpdate()->first();
+        abort_if($locked===null, Response::HTTP_NOT_FOUND, 'Laporan tidak ditemukan.');
+        $this->ensureAssigned($request,$campaign);
+        return $locked;
     }
 
     private function isReceiptPath(?string $path, int $campaignId, int $reportId): bool

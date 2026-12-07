@@ -432,6 +432,26 @@ class ProgramActivityReportApiTest extends TestCase
         Storage::disk('public')->assertExists($path);
     }
 
+    public function test_cleanup_reclaims_an_expired_processing_lease(): void
+    {
+        Storage::fake('public');
+        $path = 'report-receipts/10/20/stale.jpg';
+        Storage::disk('public')->put($path, 'receipt');
+        $cleanup = \App\Models\Master\ProgramActivityReportReceiptCleanup::create([
+            'campaign_id' => 10, 'report_id' => 20, 'path' => $path,
+            'status' => 'processing', 'attempts' => 1,
+            'processing_started_at' => now()->subMinutes(11),
+        ]);
+
+        $processed = app(\App\Services\ProgramActivityReportReceiptCleanupService::class)->process();
+
+        $this->assertSame(1, $processed);
+        $this->assertDatabaseHas('program_activity_report_receipt_cleanups', [
+            'id' => $cleanup->id, 'status' => 'completed', 'attempts' => 2,
+        ]);
+        Storage::disk('public')->assertMissing($path);
+    }
+
     public function test_cleanup_does_not_process_a_row_already_claimed_by_another_worker(): void
     {
         Storage::fake('public');

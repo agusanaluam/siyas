@@ -10,6 +10,7 @@ class ProgramActivityReportReceiptCleanup extends Model
     protected $guarded = [];
 
     protected $casts = [
+        'processing_started_at' => 'datetime',
         'processed_at' => 'datetime',
     ];
 }
