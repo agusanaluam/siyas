@@ -25,6 +25,49 @@ class ProgramActivityReportController extends Controller
         return response()->json(['data' => $reports]);
     }
 
+    public function reviewIndex(Request $request, Campaign $campaign)
+    {
+        $this->ensureReviewer($request, $campaign);
+        $reports = $campaign->activityReports()->where('status', 'submitted')->with(['items', 'volunteer'])->latest()->get();
+        return response()->json(['data' => $reports]);
+    }
+
+    public function review(Request $request, Campaign $campaign, ProgramActivityReport $report)
+    {
+        $this->ensureReviewer($request, $campaign);
+        abort_if($report->program_id !== $campaign->id, Response::HTTP_NOT_FOUND, 'Laporan tidak ditemukan.');
+        abort_if($report->status !== 'submitted', Response::HTTP_UNPROCESSABLE_ENTITY, 'Hanya laporan terkirim yang dapat ditinjau.');
+
+        $validated = $request->validate([
+            'status' => ['required', Rule::in(['approved', 'rejected'])],
+        ]);
+        $status = $validated['status'];
+        $validated['note'] = $request->validate([
+            'note' => $status === 'rejected'
+                ? ['required', 'string', 'max:5000']
+                : ['nullable', 'string', 'max:5000'],
+        ])['note'] ?? null;
+        $now = now();
+        $status = $validated['status'];
+        \DB::transaction(function () use ($report, $request, $status, $validated, $now) {
+            $report->update([
+                'status' => $status,
+                'reviewed_at' => $now,
+                'reviewed_by' => $request->user()->id,
+                'review_note' => $validated['note'] ?? null,
+                'approved_at' => $status === 'approved' ? $now : null,
+                'approved_by' => $status === 'approved' ? $request->user()->id : null,
+            ]);
+            $report->reviews()->create([
+                'actor_id' => $request->user()->id,
+                'previous_status' => 'submitted',
+                'new_status' => $status,
+                'note' => $validated['note'] ?? null,
+            ]);
+        });
+        return response()->json(['message' => 'Laporan berhasil ditinjau.', 'data' => $report->fresh()->load('items')]);
+    }
+
     public function store(Request $request, Campaign $campaign)
     {
         $this->ensureAssigned($request, $campaign);
@@ -113,6 +156,19 @@ class ProgramActivityReportController extends Controller
         abort_if($report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan yang sudah dikirim tidak dapat dihapus.');
         $report->delete();
         return response()->json(['message' => 'Draft laporan berhasil dihapus.']);
+    }
+
+    private function ensureReviewer(Request $request, Campaign $campaign): void
+    {
+        $user = $request->user();
+        if (in_array($user->level, ['administrator', 'root'], true)) {
+            return;
+        }
+        $assigned = $user->volunteer_id && $campaign->assignments()
+            ->where('volunteer_id', $user->volunteer_id)
+            ->where('role', 'coordinator')
+            ->where('status', 'active')->exists();
+        abort_unless($assigned, Response::HTTP_FORBIDDEN, 'Hanya koordinator aktif program yang dapat meninjau laporan.');
     }
 
     private function ensureAssigned(Request $request, Campaign $campaign): void
