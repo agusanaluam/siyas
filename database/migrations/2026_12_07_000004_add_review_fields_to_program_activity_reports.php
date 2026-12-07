@@ -16,13 +16,13 @@ return new class extends Migration {
         Schema::create('program_activity_report_reviews', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('report_id');
-            $table->unsignedBigInteger('actor_id');
+            $table->unsignedBigInteger('actor_id')->nullable();
             $table->string('previous_status', 20);
             $table->string('new_status', 20);
             $table->text('note')->nullable();
             $table->timestamps();
             $table->foreign('report_id')->references('id')->on('program_activity_reports')->onDelete('cascade');
-            $table->foreign('actor_id')->references('id')->on('users')->onDelete('cascade');
+            $table->foreign('actor_id')->references('id')->on('users')->nullOnDelete();
             $table->index(['report_id', 'created_at']);
         });
     }

@@ -58,7 +58,8 @@ class ProgramActivityReportController extends Controller
                 ->lockForUpdate()
                 ->first();
 
-            abort_if($lockedReport === null, Response::HTTP_CONFLICT, 'Laporan sudah ditinjau.');
+            abort_if($lockedReport === null, Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan sudah ditinjau.');
+            $this->ensureReviewer($request, $campaign);
 
             $lockedReport->update([
                 'status' => $status,
