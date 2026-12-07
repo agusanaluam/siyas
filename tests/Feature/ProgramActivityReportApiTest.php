@@ -162,6 +162,29 @@ class ProgramActivityReportApiTest extends TestCase
         $this->assertNotNull($audit->updated_at);
     }
 
+    public function test_second_review_returns_conflict_without_a_second_audit(): void
+    {
+        [$campaign, $volunteer, $user] = $this->fixture();
+        $this->assign($campaign, $volunteer);
+        $reportId = $this->createSubmittedReport($campaign, $user);
+        [, $coordinator, $coordinatorUser] = $this->coordinatorFixture();
+        $this->assign($campaign, $coordinator, 'coordinator');
+        Sanctum::actingAs($coordinatorUser);
+
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", [
+            'status' => 'approved', 'note' => 'First decision.',
+        ])->assertOk();
+        $this->assertDatabaseCount('program_activity_report_reviews', 1);
+
+        $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$reportId}/review", [
+            'status' => 'rejected', 'note' => 'Second decision.',
+        ])->assertUnprocessable();
+        $this->assertDatabaseCount('program_activity_report_reviews', 1);
+        $this->assertDatabaseHas('program_activity_reports', [
+            'id' => $reportId, 'status' => 'approved', 'review_note' => 'First decision.',
+        ]);
+    }
+
     public function test_rejection_requires_note(): void
     {
         [$campaign, $volunteer, $user] = $this->fixture();

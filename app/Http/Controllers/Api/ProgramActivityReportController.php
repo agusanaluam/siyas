@@ -49,8 +49,18 @@ class ProgramActivityReportController extends Controller
         ])['note'] ?? null;
         $now = now();
         $status = $validated['status'];
-        \DB::transaction(function () use ($report, $request, $status, $validated, $now) {
-            $report->update([
+        \DB::transaction(function () use ($report, $campaign, $request, $status, $validated, $now) {
+            // Re-check while holding the row lock: only one reviewer can claim submitted.
+            $lockedReport = ProgramActivityReport::query()
+                ->whereKey($report->id)
+                ->where('program_id', $campaign->id)
+                ->where('status', 'submitted')
+                ->lockForUpdate()
+                ->first();
+
+            abort_if($lockedReport === null, Response::HTTP_CONFLICT, 'Laporan sudah ditinjau.');
+
+            $lockedReport->update([
                 'status' => $status,
                 'reviewed_at' => $now,
                 'reviewed_by' => $request->user()->id,
@@ -58,7 +68,7 @@ class ProgramActivityReportController extends Controller
                 'approved_at' => $status === 'approved' ? $now : null,
                 'approved_by' => $status === 'approved' ? $request->user()->id : null,
             ]);
-            $report->reviews()->create([
+            $lockedReport->reviews()->create([
                 'actor_id' => $request->user()->id,
                 'previous_status' => 'submitted',
                 'new_status' => $status,
