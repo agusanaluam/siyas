@@ -1,0 +1,131 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Master\Campaign;
+use App\Models\Master\ProgramActivityReport;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\Response;
+
+class ProgramActivityReportController extends Controller
+{
+    public function index(Request $request, Campaign $campaign)
+    {
+        $this->ensureAssigned($request, $campaign);
+
+        $reports = $campaign->activityReports()
+            ->where('volunteer_id', $request->user()->volunteer_id)
+            ->with('items')
+            ->latest()
+            ->get();
+
+        return response()->json(['data' => $reports]);
+    }
+
+    public function store(Request $request, Campaign $campaign)
+    {
+        $this->ensureAssigned($request, $campaign);
+
+        $validated = $request->validate([
+            'report_type' => ['required', Rule::in(['activity', 'donation'])],
+            'content' => ['nullable', 'string', 'max:10000'],
+            'amount' => ['sometimes', 'integer', 'min:1'],
+            'donor_name' => ['sometimes', 'string', 'max:150'],
+            'donor_phone' => ['nullable', 'string', 'max:30'],
+            'note' => ['nullable', 'string', 'max:2000'],
+            'idempotency_key' => ['nullable', 'string', 'max:64'],
+        ]);
+
+        if ($validated['report_type'] === 'donation') {
+            if (! data_get($validated, 'amount') || blank(data_get($validated, 'donor_name'))) {
+                return response()->json([
+                    'message' => 'Laporan donasi memerlukan jumlah dan nama donatur.',
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+        }
+
+        if (! empty($validated['idempotency_key'])) {
+            $existing = ProgramActivityReport::where('idempotency_key', $validated['idempotency_key'])
+                ->where('volunteer_id', $request->user()->volunteer_id)
+                ->where('program_id', $campaign->id)
+                ->first();
+            if ($existing) {
+                return response()->json(['data' => $existing->load('items')]);
+            }
+        }
+
+        try {
+            $report = ProgramActivityReport::create([
+                ...$validated,
+                'program_id' => $campaign->id,
+                'volunteer_id' => $request->user()->volunteer_id,
+                'status' => 'draft',
+            ]);
+        } catch (QueryException $e) {
+            if ((string) $e->getCode() === '23000' && ! empty($validated['idempotency_key'])) {
+                $existing = ProgramActivityReport::where('idempotency_key', $validated['idempotency_key'])
+                    ->where('volunteer_id', $request->user()->volunteer_id)
+                    ->where('program_id', $campaign->id)
+                    ->firstOrFail();
+                return response()->json(['data' => $existing->load('items')]);
+            }
+            throw $e;
+        }
+
+        return response()->json(['message' => 'Laporan berhasil disimpan sebagai draft.', 'data' => $report->load('items')], Response::HTTP_CREATED);
+    }
+
+    public function update(Request $request, Campaign $campaign, ProgramActivityReport $report)
+    {
+        $this->ensureOwner($request, $campaign, $report);
+        abort_if($report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan yang sudah dikirim tidak dapat diubah.');
+
+        $validated = $request->validate([
+            'content' => ['nullable', 'string', 'max:10000'],
+            'amount' => ['nullable', 'integer', 'min:1'],
+            'donor_name' => ['nullable', 'string', 'max:150'],
+            'donor_phone' => ['nullable', 'string', 'max:30'],
+            'note' => ['nullable', 'string', 'max:2000'],
+        ]);
+        $report->update($validated);
+
+        return response()->json(['message' => 'Draft laporan berhasil diperbarui.', 'data' => $report->fresh()->load('items')]);
+    }
+
+    public function submit(Request $request, Campaign $campaign, ProgramActivityReport $report)
+    {
+        $this->ensureOwner($request, $campaign, $report);
+        abort_if($report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan sudah dikirim.');
+        if ($report->report_type === 'donation' && ($report->amount === null || blank($report->donor_name))) {
+            return response()->json(['message' => 'Laporan donasi memerlukan jumlah dan nama donatur.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $report->update(['status' => 'submitted', 'submitted_at' => now()]);
+        return response()->json(['message' => 'Laporan berhasil dikirim.', 'data' => $report->fresh()->load('items')]);
+    }
+
+    public function destroy(Request $request, Campaign $campaign, ProgramActivityReport $report)
+    {
+        $this->ensureOwner($request, $campaign, $report);
+        abort_if($report->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan yang sudah dikirim tidak dapat dihapus.');
+        $report->delete();
+        return response()->json(['message' => 'Draft laporan berhasil dihapus.']);
+    }
+
+    private function ensureAssigned(Request $request, Campaign $campaign): void
+    {
+        $user = $request->user();
+        $assigned = $user->volunteer_id && $campaign->assignments()
+            ->where('volunteer_id', $user->volunteer_id)->where('status', 'active')->exists();
+        abort_unless($assigned, Response::HTTP_FORBIDDEN, 'Hanya relawan yang ditugaskan ke program dapat membuat laporan.');
+    }
+
+    private function ensureOwner(Request $request, Campaign $campaign, ProgramActivityReport $report): void
+    {
+        abort_unless($report->program_id === $campaign->id && $report->volunteer_id === $request->user()->volunteer_id, Response::HTTP_NOT_FOUND, 'Laporan tidak ditemukan.');
+        $this->ensureAssigned($request, $campaign);
+    }
+}
