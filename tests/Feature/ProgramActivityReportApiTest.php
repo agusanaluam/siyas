@@ -309,6 +309,118 @@ class ProgramActivityReportApiTest extends TestCase
         $this->post($base.$donation['id'].'/receipt', ['receipt' => UploadedFile::fake()->image('x.jpg')])->assertUnprocessable();
     }
 
+    public function test_non_owner_cannot_upload_or_delete_receipts_and_denials_have_no_side_effects(): void
+    {
+        [$campaign, $volunteer, $owner] = $this->fixture('owner');
+        $this->assign($campaign, $volunteer);
+        [, $otherVolunteer, $otherUser] = $this->fixture('other');
+        $this->assign($campaign, $otherVolunteer);
+
+        Sanctum::actingAs($owner);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'donation', 'amount' => 1, 'donor_name' => 'D',
+        ])->json('data');
+        Storage::fake('public');
+        $item = $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+            'receipt' => UploadedFile::fake()->image('owner.jpg'),
+        ])->assertCreated()->json('data');
+        $reportCount = \DB::table('program_activity_reports')->count();
+        $itemCount = \DB::table('program_activity_report_items')->count();
+
+        Sanctum::actingAs($otherUser);
+        $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+            'receipt' => UploadedFile::fake()->image('blocked.jpg'),
+        ])->assertNotFound();
+        $this->deleteJson("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt/{$item['id']}")
+            ->assertNotFound();
+
+        $this->assertSame($reportCount, \DB::table('program_activity_reports')->count());
+        $this->assertSame($itemCount, \DB::table('program_activity_report_items')->count());
+        $this->assertDatabaseHas('program_activity_report_items', ['id' => $item['id']]);
+        Storage::disk('public')->assertExists($item['item_url']);
+    }
+
+    public function test_receipt_item_cannot_be_deleted_through_another_campaign_url(): void
+    {
+        [$campaign, $volunteer, $owner] = $this->fixture('owner');
+        $this->assign($campaign, $volunteer);
+        [$otherCampaign] = $this->coordinatorFixture();
+        $this->assign($otherCampaign, $volunteer);
+        Sanctum::actingAs($owner);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'donation', 'amount' => 1, 'donor_name' => 'D',
+        ])->json('data');
+        Storage::fake('public');
+        $item = $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+            'receipt' => UploadedFile::fake()->image('receipt.jpg'),
+        ])->assertCreated()->json('data');
+
+        $this->deleteJson("/api/campaigns/{$otherCampaign->id}/reports/{$report['id']}/receipt/{$item['id']}")
+            ->assertNotFound();
+        $this->assertDatabaseHas('program_activity_report_items', ['id' => $item['id']]);
+        Storage::disk('public')->assertExists($item['item_url']);
+    }
+
+    public function test_inactive_owner_cannot_upload_or_delete_receipts(): void
+    {
+        [$campaign, $volunteer, $owner] = $this->fixture();
+        $assignment = $campaign->assignments()->create([
+            'volunteer_id' => $volunteer->id, 'role' => 'volunteer', 'status' => 'active', 'assigned_at' => now(),
+        ]);
+        Sanctum::actingAs($owner);
+        $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+            'report_type' => 'donation', 'amount' => 1, 'donor_name' => 'D',
+        ])->json('data');
+        Storage::fake('public');
+        $item = $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+            'receipt' => UploadedFile::fake()->image('receipt.jpg'),
+        ])->assertCreated()->json('data');
+        $assignment->update(['status' => 'inactive', 'ended_at' => now()]);
+
+        $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+            'receipt' => UploadedFile::fake()->image('blocked.jpg'),
+        ])->assertForbidden();
+        $this->deleteJson("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt/{$item['id']}")
+            ->assertForbidden();
+        $this->assertDatabaseHas('program_activity_report_items', ['id' => $item['id']]);
+        Storage::disk('public')->assertExists($item['item_url']);
+    }
+
+    public function test_approved_and_rejected_donation_reports_cannot_upload_or_delete_receipts(): void
+    {
+        foreach (['approved', 'rejected'] as $status) {
+            [$campaign, $volunteer, $owner] = $this->fixture($status);
+            $this->assign($campaign, $volunteer);
+            Sanctum::actingAs($owner);
+            $report = $this->postJson("/api/campaigns/{$campaign->id}/reports", [
+                'report_type' => 'donation', 'amount' => 1, 'donor_name' => 'D',
+            ])->json('data');
+            Storage::fake('public');
+            $item = $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+                'receipt' => UploadedFile::fake()->image($status.'.jpg'),
+            ])->assertCreated()->json('data');
+            $this->postJson("/api/campaigns/{$campaign->id}/reports/{$report['id']}/submit")->assertOk();
+
+            [, $coordinator, $coordinatorUser] = $this->coordinatorFixture();
+            $this->assign($campaign, $coordinator, 'coordinator');
+            Sanctum::actingAs($coordinatorUser);
+            $review = ['status' => $status];
+            if ($status === 'rejected') {
+                $review['note'] = 'Receipt is unreadable.';
+            }
+            $this->patchJson("/api/campaigns/{$campaign->id}/reports/{$report['id']}/review", $review)->assertOk();
+
+            Sanctum::actingAs($owner);
+            $this->post("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt", [
+                'receipt' => UploadedFile::fake()->image('blocked.jpg'),
+            ])->assertUnprocessable();
+            $this->deleteJson("/api/campaigns/{$campaign->id}/reports/{$report['id']}/receipt/{$item['id']}")
+                ->assertUnprocessable();
+            $this->assertDatabaseHas('program_activity_report_items', ['id' => $item['id']]);
+            Storage::disk('public')->assertExists($item['item_url']);
+        }
+    }
+
     public function test_receipt_access_is_scoped_and_reviewers_can_read_metadata_only(): void
     {
         [$campaign, $volunteer, $user] = $this->fixture();
