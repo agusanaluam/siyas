@@ -97,6 +97,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::patch('/{campaign}/reports/{report}/review', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'review']);
         Route::put('/{campaign}/reports/{report}', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'update']);
         Route::post('/{campaign}/reports/{report}/submit', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'submit']);
+        Route::post('/{campaign}/reports/{report}/receipt', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'uploadReceipt']);
+        Route::delete('/{campaign}/reports/{report}/receipt/{item}', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'deleteReceipt']);
         Route::delete('/{campaign}/reports/{report}', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'destroy']);
         Route::get('/{campaign}/assignments', [\App\Http\Controllers\Api\ProgramAssignmentController::class, 'index']);
         Route::post('/{campaign}/assignments', [\App\Http\Controllers\Api\ProgramAssignmentController::class, 'store']);
