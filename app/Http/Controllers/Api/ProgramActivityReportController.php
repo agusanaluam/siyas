@@ -7,7 +7,9 @@ use App\Models\Master\Campaign;
 use App\Models\Master\ProgramActivityReport;
 use App\Models\Master\ProgramActivityReportItem;
 use App\Models\Master\ProgramActivityReportReceiptCleanup;
+use App\Models\Master\ProgramActivityReportReceiptAnalysis;
 use App\Services\ProgramActivityReportReceiptCleanupService;
+use App\Services\AiReceiptAnalysisService;
 use App\Services\ProgramActivityReportReceiptPathValidator;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
@@ -200,6 +202,55 @@ class ProgramActivityReportController extends Controller
             throw $e;
         }
         return response()->json(['message'=>'Receipt berhasil diunggah.','data'=>$item], Response::HTTP_CREATED);
+    }
+
+    public function analyzeReceipt(Request $request, Campaign $campaign, ProgramActivityReport $report, ProgramActivityReportItem $item)
+    {
+        $this->ensureOwner($request, $campaign, $report);
+        $leaseToken = bin2hex(random_bytes(32));
+        $claim = \DB::transaction(function () use ($request, $campaign, $report, $item, $leaseToken): array {
+            $lockedReport = $this->lockOwnedReport($request, $campaign, $report);
+            abort_if($lockedReport->report_type !== 'donation' || $lockedReport->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Analisis hanya tersedia untuk draft laporan donasi.');
+            $lockedItem = $lockedReport->items()->whereKey($item->id)->lockForUpdate()->first();
+            abort_if(! $lockedItem || $lockedItem->item_type !== 'image', Response::HTTP_NOT_FOUND, 'Receipt tidak ditemukan.');
+            abort_unless($this->isReceiptPath($lockedItem->item_url, $campaign->id, $lockedReport->id), Response::HTTP_UNPROCESSABLE_ENTITY, 'Path receipt tidak valid.');
+            $analysis = ProgramActivityReportReceiptAnalysis::query()->where('report_item_id', $lockedItem->id)->lockForUpdate()->first();
+            if ($analysis?->status === 'completed') return ['state'=>'completed', 'analysis'=>$analysis];
+            if ($analysis?->status === 'processing' && $analysis->processing_started_at?->gt(now()->subMinutes(5))) return ['state'=>'processing', 'analysis'=>$analysis];
+            if (! $analysis) $analysis = new ProgramActivityReportReceiptAnalysis(['report_item_id'=>$lockedItem->id]);
+            $analysis->fill(['status'=>'processing','processing_started_at'=>now(),'attempt'=>(int)$analysis->attempt + 1,'lease_token'=>$leaseToken,'error_message'=>null,'model'=>config('services.ai.model')])->save();
+            return ['state'=>'claimed', 'analysis'=>$analysis, 'path'=>$lockedItem->item_url];
+        });
+
+        if ($claim['state'] !== 'claimed') return $this->receiptAnalysisResponse($claim['analysis'], $claim['state'] === 'processing' ? Response::HTTP_ACCEPTED : Response::HTTP_OK);
+        $disk = Storage::disk('public');
+        try {
+            $mime = $disk->mimeType($claim['path']);
+            if (! is_string($mime) || ! in_array($mime, ['image/jpeg','image/png','image/webp'], true)) throw new \RuntimeException('invalid receipt');
+            $outcome = app(AiReceiptAnalysisService::class)->analyzeReceipt(base64_encode($disk->get($claim['path'])), $mime);
+        } catch (\Throwable $e) {
+            $outcome = ['status'=>'failed', 'error'=>'Provider unavailable'];
+        }
+
+        $analysis = \DB::transaction(function () use ($request, $campaign, $report, $item, $claim, $leaseToken, $outcome) {
+            $lockedReport = ProgramActivityReport::query()->whereKey($report->id)->where('program_id',$campaign->id)->where('volunteer_id',$request->user()->volunteer_id)->lockForUpdate()->first();
+            if (! $lockedReport || $lockedReport->status !== 'draft' || $lockedReport->report_type !== 'donation') return null;
+            $lockedItem = $lockedReport->items()->whereKey($item->id)->lockForUpdate()->first();
+            if (! $lockedItem || $lockedItem->item_type !== 'image' || ! $this->isReceiptPath($lockedItem->item_url,$campaign->id,$lockedReport->id)) return null;
+            $query = ProgramActivityReportReceiptAnalysis::query()->whereKey($claim['analysis']->id)->where('status','processing')->where('lease_token',$leaseToken);
+            $values = $outcome['status'] === 'completed'
+                ? ['status'=>'completed','extracted_amount'=>$outcome['amount'],'extracted_date'=>$outcome['date'],'donor_name'=>$outcome['donor_name'],'bank_name'=>$outcome['bank_name'],'reference_number'=>$outcome['reference_number'],'confidence'=>$outcome['confidence'],'raw_text'=>$outcome['raw_text'],'error_message'=>null,'completed_at'=>now(),'lease_token'=>null]
+                : ['status'=>'failed','error_message'=>$outcome['error'] === 'AI configuration missing' ? 'AI configuration missing' : 'AI analysis unavailable','lease_token'=>null];
+            return $query->update($values) === 1 ? ProgramActivityReportReceiptAnalysis::find($claim['analysis']->id) : null;
+        });
+        if (! $analysis) return response()->json(['message'=>'Receipt analysis is no longer applicable.'], Response::HTTP_CONFLICT);
+        $status = $analysis->status === 'completed' ? Response::HTTP_OK : ($analysis->error_message === 'AI configuration missing' ? Response::HTTP_SERVICE_UNAVAILABLE : Response::HTTP_BAD_GATEWAY);
+        return $this->receiptAnalysisResponse($analysis, $status);
+    }
+
+    private function receiptAnalysisResponse(ProgramActivityReportReceiptAnalysis $analysis, int $status)
+    {
+        return response()->json(['message'=>'AI receipt result is an unverified suggestion; human confirmation is required.','data'=>['unverified'=>true,'status'=>$analysis->status,'suggestions'=>['amount'=>$analysis->extracted_amount,'date'=>$analysis->extracted_date?->format('Y-m-d'),'donor_name'=>$analysis->donor_name,'bank_name'=>$analysis->bank_name,'reference_number'=>$analysis->reference_number,'confidence'=>$analysis->confidence,'raw_text'=>$analysis->raw_text],'error'=>$analysis->error_message,'completed_at'=>$analysis->completed_at]], $status);
     }
 
     public function deleteReceipt(Request $request, Campaign $campaign, ProgramActivityReport $report, ProgramActivityReportItem $item)

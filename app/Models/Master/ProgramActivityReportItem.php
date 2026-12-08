@@ -14,4 +14,9 @@ class ProgramActivityReportItem extends Model
     {
         return $this->belongsTo(ProgramActivityReport::class, 'report_id');
     }
+
+    public function analysis()
+    {
+        return $this->hasOne(ProgramActivityReportReceiptAnalysis::class, 'report_item_id');
+    }
 }
