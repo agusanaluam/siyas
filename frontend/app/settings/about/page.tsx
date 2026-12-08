@@ -130,7 +130,7 @@ export default function SettingsAboutPage() {
         <p className="mt-1 text-sm text-gray-600">Kelola konten About, foto, dan layanan</p>
       </div>
 
-      <form onSubmit={handleSubmit} className="bg-white rounded-lg shadow p-6 space-y-6">
+      <form onSubmit={handleSubmit} className="min-w-0 overflow-hidden rounded-lg bg-white p-4 shadow space-y-6 sm:p-6">
         {errors.general && (
           <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg text-red-800">
             {errors.general}

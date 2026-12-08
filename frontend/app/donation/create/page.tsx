@@ -159,7 +159,7 @@ export default function CreateDonationPage() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="bg-white rounded-lg shadow p-6">
+      <form onSubmit={handleSubmit} className="min-w-0 overflow-hidden rounded-lg bg-white p-4 shadow sm:p-6">
         {errors.general && (
           <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg text-red-800">
             {errors.general}
