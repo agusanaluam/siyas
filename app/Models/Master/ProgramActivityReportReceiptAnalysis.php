@@ -10,7 +10,11 @@ class ProgramActivityReportReceiptAnalysis extends Model
     protected $guarded = [];
     protected $casts = [
         'extracted_amount' => 'decimal:2',
+        'verified_amount' => 'decimal:2',
         'extracted_date' => 'date:Y-m-d',
+        'verified_date' => 'date:Y-m-d',
+        'verified_at' => 'datetime',
+        'verification_status' => 'string',
         'confidence' => 'decimal:4',
         'processing_started_at' => 'datetime',
         'completed_at' => 'datetime',
