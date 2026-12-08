@@ -149,7 +149,7 @@ export default function BlogCategoriesPage() {
         </div>
 
         {/* Search and Sort */}
-        <div className="mt-6 flex items-center justify-between">
+        <div className="mt-6 flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex-1 max-w-md">
             <div className="relative">
               <input
@@ -252,7 +252,7 @@ export default function BlogCategoriesPage() {
         </div>
 
         {/* Pagination */}
-        <div className="bg-white px-4 py-3 flex items-center justify-between border-t border-gray-200">
+        <div className="bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3 border-t border-gray-200">
           <div className="flex items-center">
             <span className="text-sm text-gray-700 mr-2">Row Per Page</span>
             <select

@@ -38,7 +38,7 @@ export default function Header() {
             </Link>
           </div>
 
-          <div className="flex items-center space-x-4">
+          <div className="flex items-center space-x-1 sm:space-x-4">
             <div className="relative">
               <button
                 type="button"

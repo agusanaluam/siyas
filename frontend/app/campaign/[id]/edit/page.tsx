@@ -303,7 +303,7 @@ export default function EditCampaignPage() {
               <p className="mt-1 text-sm text-red-600">{errors.campaign_picture}</p>
             )}
             {images.length > 0 && (
-              <div className="mt-2 grid grid-cols-4 gap-4">
+              <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
                 {images.map((image, index) => (
                   <div key={index} className="relative">
                     <img

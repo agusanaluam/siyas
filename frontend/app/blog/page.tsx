@@ -150,7 +150,7 @@ export default function BlogListPage() {
         </div>
 
         {/* Search and Filters */}
-        <div className="mt-6 flex items-center justify-between">
+        <div className="mt-6 flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex-1 max-w-md">
             <div className="relative">
               <input

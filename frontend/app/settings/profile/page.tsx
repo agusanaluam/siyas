@@ -422,8 +422,8 @@ export default function SettingsProfilePage() {
         </div>
       </form>
 
-      <div className="mt-8 bg-white rounded-lg shadow p-6">
-        <div className="flex items-center justify-between mb-4">
+      <div className="mt-8 min-w-0 overflow-hidden rounded-lg bg-white p-4 shadow sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
             <h2 className="text-xl font-semibold text-gray-900">Rekening Donasi</h2>
             <p className="text-sm text-gray-600">Kelola daftar rekening donasi resmi</p>
@@ -498,7 +498,7 @@ export default function SettingsProfilePage() {
         ) : (
           <div className="space-y-3">
             {accounts.map((acc) => (
-              <div key={acc.id} className="flex items-center justify-between border rounded-lg p-4">
+              <div key={acc.id} className="flex flex-wrap items-center justify-between gap-3 border rounded-lg p-4">
                 <div>
                   <p className="text-sm text-gray-500">{acc.bank_name}</p>
                   <p className="font-semibold text-gray-900">{acc.account_number}</p>
