@@ -171,6 +171,17 @@ class ProgramActivityReportController extends Controller
             if ($lockedReport->report_type === 'donation' && ($lockedReport->amount === null || blank($lockedReport->donor_name))) {
                 abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Laporan donasi memerlukan jumlah dan nama donatur.');
             }
+            $hasPendingVerification = ProgramActivityReportReceiptAnalysis::query()
+                ->join('program_activity_report_items', 'program_activity_report_items.id', '=', 'program_activity_report_receipt_analyses.report_item_id')
+                ->where('program_activity_report_items.report_id', $lockedReport->id)
+                ->where('program_activity_report_items.item_type', 'image')
+                ->where('program_activity_report_receipt_analyses.status', 'completed')
+                ->where(function ($query) {
+                    $query->where('program_activity_report_receipt_analyses.verification_status', 'pending')
+                        ->orWhereNull('program_activity_report_receipt_analyses.verification_status');
+                })
+                ->exists();
+            abort_if($hasPendingVerification, Response::HTTP_UNPROCESSABLE_ENTITY, 'Konfirmasi hasil analisis AI receipt masih diperlukan.');
             $lockedReport->update(['status' => 'submitted', 'submitted_at' => now()]);
             return $lockedReport;
         });
@@ -248,9 +259,83 @@ class ProgramActivityReportController extends Controller
         return $this->receiptAnalysisResponse($analysis, $status);
     }
 
+    public function verifyReceiptAnalysis(Request $request, Campaign $campaign, ProgramActivityReport $report, ProgramActivityReportItem $item)
+    {
+        $this->ensureOwner($request, $campaign, $report);
+        $validated = $request->validate([
+            'action' => ['required', Rule::in(['confirmed', 'corrected', 'rejected'])],
+            'amount' => ['nullable', 'numeric', 'min:0', 'max:9999999999999.99'],
+            'date' => ['nullable', 'date_format:Y-m-d'],
+            'donor_name' => ['nullable', 'string', 'max:150'],
+            'bank_name' => ['nullable', 'string', 'max:150'],
+            'reference_number' => ['nullable', 'string', 'max:150'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+        $editable = ['amount', 'date', 'donor_name', 'bank_name', 'reference_number'];
+        $allowed = $validated['action'] === 'corrected'
+            ? array_merge(['action'], $editable)
+            : ($validated['action'] === 'rejected' ? ['action', 'reason'] : ['action']);
+        $unexpected = array_diff(array_keys($request->all()), $allowed);
+        abort_if($unexpected !== [], Response::HTTP_UNPROCESSABLE_ENTITY, 'Kolom verifikasi tidak valid.');
+        if ($validated['action'] === 'corrected' && $request->exists('reason')) {
+            abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Koreksi tidak menerima alasan.');
+        }
+        if ($validated['action'] === 'corrected' && ! collect($editable)->contains(fn ($field) => $request->exists($field))) {
+            abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Koreksi memerlukan setidaknya satu nilai.');
+        }
+        if ($validated['action'] === 'rejected' && blank($validated['reason'] ?? null)) {
+            abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Penolakan memerlukan alasan.');
+        }
+        if ($validated['action'] === 'rejected' && collect($editable)->contains(fn ($field) => $request->exists($field))) {
+            abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Penolakan tidak menerima nilai pengganti.');
+        }
+        if ($validated['action'] === 'confirmed' && (collect($editable)->contains(fn ($field) => $request->exists($field)) || $request->exists('reason'))) {
+            abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Konfirmasi tidak menerima nilai pengganti.');
+        }
+
+        $fingerprint = hash('sha256', json_encode([
+            'action' => $validated['action'],
+            'amount' => $request->exists('amount') ? ($validated['amount'] ?? null) : '__absent__',
+            'date' => $request->exists('date') ? ($validated['date'] ?? null) : '__absent__',
+            'donor_name' => $request->exists('donor_name') ? ($validated['donor_name'] ?? null) : '__absent__',
+            'bank_name' => $request->exists('bank_name') ? ($validated['bank_name'] ?? null) : '__absent__',
+            'reference_number' => $request->exists('reference_number') ? ($validated['reference_number'] ?? null) : '__absent__',
+            'reason' => $validated['reason'] ?? null,
+        ]));
+
+        $analysis = \DB::transaction(function () use ($request, $campaign, $report, $item, $validated, $editable, $fingerprint) {
+            $lockedReport = $this->lockOwnedReport($request, $campaign, $report);
+            abort_if($lockedReport->report_type !== 'donation' || $lockedReport->status !== 'draft', Response::HTTP_UNPROCESSABLE_ENTITY, 'Konfirmasi hanya tersedia untuk draft laporan donasi.');
+            $lockedItem = $lockedReport->items()->whereKey($item->id)->lockForUpdate()->first();
+            abort_if(! $lockedItem || $lockedItem->item_type !== 'image', Response::HTTP_NOT_FOUND, 'Receipt tidak ditemukan.');
+            abort_unless($this->isReceiptPath($lockedItem->item_url, $campaign->id, $lockedReport->id), Response::HTTP_UNPROCESSABLE_ENTITY, 'Path receipt tidak valid.');
+            $analysis = ProgramActivityReportReceiptAnalysis::where('report_item_id', $lockedItem->id)->lockForUpdate()->first();
+            abort_if(! $analysis || $analysis->status !== 'completed', Response::HTTP_UNPROCESSABLE_ENTITY, 'Analisis AI yang selesai diperlukan.');
+            $verificationStatus = $analysis->verification_status ?? 'pending';
+            if ($verificationStatus !== 'pending') {
+                if ($analysis->verified_by === $request->user()->id && hash_equals((string) $analysis->verification_fingerprint, $fingerprint)) return $analysis;
+                abort(Response::HTTP_CONFLICT, 'Analisis AI sudah diverifikasi.');
+            }
+            $values = ['verification_status' => $validated['action'], 'verified_by' => $request->user()->id, 'verified_at' => now(), 'verification_fingerprint' => $fingerprint, 'verification_reason' => null];
+            if ($validated['action'] === 'confirmed') {
+                $values += ['verified_amount'=>$analysis->extracted_amount, 'verified_date'=>$analysis->extracted_date, 'verified_donor_name'=>$analysis->donor_name, 'verified_bank_name'=>$analysis->bank_name, 'verified_reference_number'=>$analysis->reference_number];
+            } elseif ($validated['action'] === 'corrected') {
+                $raw = ['amount'=>$analysis->extracted_amount, 'date'=>$analysis->extracted_date, 'donor_name'=>$analysis->donor_name, 'bank_name'=>$analysis->bank_name, 'reference_number'=>$analysis->reference_number];
+                foreach ($editable as $field) $values['verified_'.($field === 'amount' ? 'amount' : $field)] = $request->exists($field) ? ($validated[$field] ?? null) : $raw[$field];
+            } else {
+                $values['verification_reason'] = $validated['reason'];
+            }
+            $analysis->update($values);
+            return $analysis->fresh();
+        });
+        return $this->receiptAnalysisResponse($analysis, Response::HTTP_OK);
+    }
+
     private function receiptAnalysisResponse(ProgramActivityReportReceiptAnalysis $analysis, int $status)
     {
-        return response()->json(['message'=>'AI receipt result is an unverified suggestion; human confirmation is required.','data'=>['unverified'=>true,'status'=>$analysis->status,'suggestions'=>['amount'=>$analysis->extracted_amount,'date'=>$analysis->extracted_date?->format('Y-m-d'),'donor_name'=>$analysis->donor_name,'bank_name'=>$analysis->bank_name,'reference_number'=>$analysis->reference_number,'confidence'=>$analysis->confidence,'raw_text'=>$analysis->raw_text],'error'=>$analysis->error_message,'completed_at'=>$analysis->completed_at]], $status);
+        $verificationStatus = $analysis->verification_status ?? 'pending';
+        $unverified = $analysis->status === 'completed' && $verificationStatus === 'pending';
+        return response()->json(['message'=>$unverified ? 'AI receipt result is an unverified suggestion; human confirmation is required.' : 'Receipt AI verification recorded.','data'=>['unverified'=>$unverified,'status'=>$analysis->status,'suggestions'=>['amount'=>$analysis->extracted_amount,'date'=>$analysis->extracted_date?->format('Y-m-d'),'donor_name'=>$analysis->donor_name,'bank_name'=>$analysis->bank_name,'reference_number'=>$analysis->reference_number,'confidence'=>$analysis->confidence,'raw_text'=>$analysis->raw_text],'verification'=>['status'=>$verificationStatus,'amount'=>$analysis->verified_amount,'date'=>$analysis->verified_date?->format('Y-m-d'),'donor_name'=>$analysis->verified_donor_name,'bank_name'=>$analysis->verified_bank_name,'reference_number'=>$analysis->verified_reference_number,'reason'=>$analysis->verification_reason,'verified_by'=>$analysis->verified_by,'verified_at'=>$analysis->verified_at?->toISOString()],'error'=>$analysis->error_message,'completed_at'=>$analysis->completed_at]], $status);
     }
 
     public function deleteReceipt(Request $request, Campaign $campaign, ProgramActivityReport $report, ProgramActivityReportItem $item)

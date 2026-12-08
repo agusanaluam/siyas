@@ -100,6 +100,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/{campaign}/reports/{report}/receipt', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'uploadReceipt']);
         Route::delete('/{campaign}/reports/{report}/receipt/{item}', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'deleteReceipt']);
         Route::post('/{campaign}/reports/{report}/receipt/{item}/analyze', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'analyzeReceipt']);
+        Route::match(['post', 'patch'], '/{campaign}/reports/{report}/receipt/{item}/analysis/verify', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'verifyReceiptAnalysis']);
         Route::delete('/{campaign}/reports/{report}', [\App\Http\Controllers\Api\ProgramActivityReportController::class, 'destroy']);
         Route::get('/{campaign}/assignments', [\App\Http\Controllers\Api\ProgramAssignmentController::class, 'index']);
         Route::post('/{campaign}/assignments', [\App\Http\Controllers\Api\ProgramAssignmentController::class, 'store']);
