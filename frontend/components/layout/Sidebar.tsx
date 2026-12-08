@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useAuth } from '@/hooks/useAuth'
@@ -18,8 +18,17 @@ export default function Sidebar() {
   const pathname = usePathname()
   // const pathname = '/dashboard'
   const { user } = useAuth()
-  const { isCollapsed } = useSidebar()
+  const { isCollapsed, isMobileOpen, closeSidebar } = useSidebar()
   const [openMenus, setOpenMenus] = useState<string[]>([])
+
+  useEffect(() => {
+    closeSidebar()
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeSidebar()
+    }
+    document.addEventListener('keydown', handleEscape)
+    return () => document.removeEventListener('keydown', handleEscape)
+  }, [pathname, closeSidebar])
 
   const toggleMenu = (menuName: string) => {
     setOpenMenus((prev) =>
@@ -244,6 +253,7 @@ export default function Sidebar() {
       <li key={item.name}>
         <Link
           href={item.href}
+          onClick={closeSidebar}
           className={`flex items-center ${isCollapsed ? 'justify-center px-2' : 'space-x-3 px-4'} py-2 text-sm font-medium rounded-md ${
             isActive(item.href)
               ? 'bg-primary-600 text-white'
@@ -259,7 +269,13 @@ export default function Sidebar() {
   }
 
   return (
-    <aside className={`bg-white border-r border-gray-200 fixed left-0 top-16 h-[calc(100vh-4rem)] overflow-y-auto transition-all duration-300 ${isCollapsed ? 'w-16' : 'w-64'}`}>
+    <aside
+      id="dashboard-sidebar"
+      aria-label="Dashboard navigation"
+      className={`fixed left-0 top-16 z-40 h-[calc(100vh-4rem)] w-64 overflow-y-auto border-r border-gray-200 bg-white transition-all duration-300 lg:translate-x-0 ${
+        isMobileOpen ? 'translate-x-0' : '-translate-x-full'
+      } ${isCollapsed ? 'lg:w-16' : 'lg:w-64'}`}
+    >
       <nav className="p-4 space-y-6">
         <div>
           <h6 className={`px-4 text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2 transition-opacity duration-300 ${isCollapsed ? 'opacity-0 h-0 overflow-hidden' : 'opacity-100'}`}>

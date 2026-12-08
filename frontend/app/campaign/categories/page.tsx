@@ -129,7 +129,7 @@ export default function CampaignCategoriesPage() {
   return (
     <DashboardLayout>
       <div className="mb-6">
-        <div className="flex justify-between items-center">
+        <div className="flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Kategori Campaign</h1>
             <p className="mt-1 text-sm text-gray-600">Kelola kategori campaign</p>
@@ -140,7 +140,7 @@ export default function CampaignCategoriesPage() {
         </div>
       </div>
 
-      <div className="bg-white rounded-lg shadow overflow-hidden">
+      <div className="overflow-x-auto rounded-lg bg-white shadow">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
             <tr>
@@ -196,7 +196,7 @@ export default function CampaignCategoriesPage() {
 
       {showModal && (
         <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
+          <div className="relative top-20 mx-auto w-[calc(100%-2rem)] max-w-md rounded-md border bg-white p-5 shadow-lg">
             <div className="mt-3">
               <h3 className="text-lg font-medium text-gray-900 mb-4">
                 {editingCategory ? 'Edit Kategori' : 'Tambah Kategori'}

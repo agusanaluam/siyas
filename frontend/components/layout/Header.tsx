@@ -8,7 +8,7 @@ import { useSidebar } from '@/contexts/SidebarContext'
 
 export default function Header() {
   const { user, logout } = useAuth()
-  const { toggleSidebar } = useSidebar()
+  const { toggleSidebar, isCollapsed, isMobileOpen } = useSidebar()
   const [showUserMenu, setShowUserMenu] = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
 
@@ -26,6 +26,8 @@ export default function Header() {
               onClick={toggleSidebar}
               className="text-gray-500 hover:text-gray-700 focus:outline-none focus:text-gray-700"
               aria-label="Toggle sidebar"
+              aria-expanded={isMobileOpen || !isCollapsed}
+              aria-controls="dashboard-sidebar"
             >
               <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
@@ -48,7 +50,7 @@ export default function Header() {
                 </svg>
               </button>
               {showNotifications && (
-                <div className="absolute right-0 mt-2 w-80 bg-white rounded-md shadow-lg z-50 border border-gray-200">
+                <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-2rem))] bg-white rounded-md shadow-lg z-50 border border-gray-200">
                   <div className="p-4">
                     <div className="flex justify-between items-center mb-2">
                       <h3 className="text-sm font-medium text-gray-900">Notifikasi</h3>

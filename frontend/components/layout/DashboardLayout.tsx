@@ -10,14 +10,22 @@ interface DashboardLayoutProps {
 }
 
 function DashboardLayoutContent({ children }: DashboardLayoutProps) {
-  const { isCollapsed } = useSidebar()
+  const { isCollapsed, isMobileOpen, closeSidebar } = useSidebar()
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen overflow-x-hidden bg-gray-50">
       <Header />
       <div className="flex">
         <Sidebar />
-        <main className={`flex-1 mt-16 p-6 transition-all duration-300 ${isCollapsed ? 'ml-16' : 'ml-64'}`}>
+        {isMobileOpen && (
+          <button
+            type="button"
+            aria-label="Close sidebar"
+            className="fixed inset-0 top-16 z-30 bg-gray-900/50 lg:hidden"
+            onClick={closeSidebar}
+          />
+        )}
+        <main className={`mt-16 min-w-0 flex-1 p-4 sm:p-6 transition-all duration-300 ${isCollapsed ? 'lg:ml-16' : 'lg:ml-64'}`}>
           {children}
         </main>
       </div>

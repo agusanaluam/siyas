@@ -141,9 +141,9 @@ export default function CreateCampaignPage() {
   return (
     <DashboardLayout>
       <div className="mb-6">
-        <div className="flex justify-between items-center">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Tambah Campaign Baru</h1>
+        <div className="flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-gray-900 break-words">Tambah Campaign Baru</h1>
             <p className="mt-1 text-sm text-gray-600">Buat campaign baru</p>
           </div>
           <Link href="/campaign" className="btn btn-secondary">
@@ -152,7 +152,7 @@ export default function CreateCampaignPage() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="bg-white rounded-lg shadow p-6">
+      <form onSubmit={handleSubmit} className="min-w-0 overflow-hidden rounded-lg bg-white p-4 shadow sm:p-6">
         {errors.general && (
           <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg text-red-800">
             {errors.general}
