@@ -172,12 +172,12 @@ export default function SettingsLayoutPage() {
         <p className="mt-1 text-sm text-gray-600">Manage landing page content</p>
       </div>
 
-      <div className="space-y-8">
+      <div className="min-w-0 space-y-8">
         {/* Hero Slides Section */}
-        <div className="bg-white rounded-lg shadow p-6">
+        <div className="min-w-0 overflow-hidden rounded-lg bg-white p-4 shadow sm:p-6">
           <h2 className="text-xl font-semibold mb-4">Hero Slides</h2>
           
-          <form onSubmit={handleSlideSubmit} className="mb-8 p-4 bg-gray-50 rounded-lg">
+          <form onSubmit={handleSlideSubmit} className="mb-8 min-w-0 overflow-hidden rounded-lg bg-gray-50 p-4">
             <h3 className="text-lg font-medium mb-4">{editingSlide ? 'Edit Slide' : 'Add New Slide'}</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
@@ -226,7 +226,7 @@ export default function SettingsLayoutPage() {
                 )}
               </div>
             </div>
-            <div className="mt-4 flex gap-2">
+            <div className="mt-4 flex flex-wrap gap-2">
               <button type="submit" className="btn btn-primary" disabled={submittingSlide}>
                 {submittingSlide ? 'Saving...' : (editingSlide ? 'Update Slide' : 'Add Slide')}
               </button>
@@ -281,7 +281,7 @@ export default function SettingsLayoutPage() {
         </div>
 
         {/* Partners Section */}
-        <div className="bg-white rounded-lg shadow p-6">
+        <div className="min-w-0 overflow-hidden rounded-lg bg-white p-4 shadow sm:p-6">
           <h2 className="text-xl font-semibold mb-4">Partners</h2>
           
           <form onSubmit={handlePartnerSubmit} className="mb-8 p-4 bg-gray-50 rounded-lg">
@@ -317,7 +317,7 @@ export default function SettingsLayoutPage() {
                 )}
               </div>
             </div>
-            <div className="mt-4">
+            <div className="mt-4 flex flex-wrap gap-2">
               <button type="submit" className="btn btn-primary" disabled={submittingPartner}>
                 {submittingPartner ? 'Saving...' : 'Add Partner'}
               </button>

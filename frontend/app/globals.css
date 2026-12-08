@@ -3,8 +3,33 @@
 @tailwind utilities;
 
 @layer base {
+    *,
+    *::before,
+    *::after {
+        box-sizing: border-box;
+    }
+
+    html,
+    body {
+        @apply max-w-full overflow-x-hidden;
+    }
+
     body {
         @apply bg-gray-50 text-gray-900;
+    }
+
+    input,
+    textarea,
+    select,
+    button {
+        max-width: 100%;
+    }
+
+    input[type='file'] {
+        display: block;
+        min-width: 0;
+        width: 100%;
+        overflow: hidden;
     }
 }
 

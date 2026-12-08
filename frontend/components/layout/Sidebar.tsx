@@ -272,7 +272,7 @@ export default function Sidebar() {
     <aside
       id="dashboard-sidebar"
       aria-label="Dashboard navigation"
-      className={`fixed left-0 top-16 z-40 h-[calc(100vh-4rem)] w-64 overflow-y-auto border-r border-gray-200 bg-white transition-all duration-300 lg:translate-x-0 ${
+      className={`fixed left-0 top-16 z-40 h-[calc(100vh-4rem)] w-[min(16rem,85vw)] overflow-y-auto border-r border-gray-200 bg-white transition-all duration-300 lg:translate-x-0 ${
         isMobileOpen ? 'translate-x-0' : '-translate-x-full'
       } ${isCollapsed ? 'lg:w-16' : 'lg:w-64'}`}
     >
